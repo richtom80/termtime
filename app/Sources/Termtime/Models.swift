@@ -1,0 +1,91 @@
+import Foundation
+
+/// What `termtime summary` prints.
+struct Summary: Decodable {
+    var generated: Int
+    var logExists: Bool
+    var logPath: String
+    var configPath: String
+    var active: Bool
+    var currentFolder: String?
+    var currentProject: String?
+    var lastEvent: Int?
+    var today: [ProjectTime]
+    var week: [ProjectTime]
+    var month: [ProjectTime]
+    var folders: [FolderTime]
+}
+
+struct ProjectTime: Decodable, Identifiable, Hashable {
+    var name: String
+    var seconds: Int
+    var id: String { name }
+}
+
+struct FolderTime: Decodable, Identifiable, Hashable {
+    var folder: String
+    var project: String
+    var seconds: Int
+    var id: String { folder }
+}
+
+/// Mirrors ~/.termtime/config.ini, as `termtime config --json` reads and writes it.
+struct TrackerConfig: Codable, Equatable {
+    var idleMinutes: Double = 5
+    var longCommandMinutes: Double = 0
+    var autoProject: String = "git"
+    var roots: [String] = ["~/Development"]
+    var roundMinutes: Int = 0
+    var hideUnassigned: Bool = false
+    var projects: [ProjectRule] = []
+}
+
+struct ProjectRule: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var folder: String
+    var name: String
+
+    enum CodingKeys: String, CodingKey { case folder, name }
+
+    static func == (a: ProjectRule, b: ProjectRule) -> Bool {
+        a.folder == b.folder && a.name == b.name
+    }
+}
+
+enum Period: String, CaseIterable, Identifiable {
+    case today = "Today", week = "This week", month = "This month"
+    var id: String { rawValue }
+}
+
+enum ExportRange: String, CaseIterable, Identifiable {
+    case week = "This week", lastWeek = "Last week", month = "This month", lastMonth = "Last month"
+    var id: String { rawValue }
+    var flag: String {
+        switch self {
+        case .week: return "--week"
+        case .lastWeek: return "--last-week"
+        case .month: return "--month"
+        case .lastMonth: return "--last-month"
+        }
+    }
+    var fileStem: String { rawValue.lowercased().replacingOccurrences(of: " ", with: "-") }
+}
+
+enum MenuBarStyle: String, CaseIterable, Identifiable {
+    case total = "Today's total"
+    case projectAndTotal = "Project and today's total"
+    case iconOnly = "Icon only"
+    var id: String { rawValue }
+}
+
+func formatDuration(_ seconds: Int) -> String {
+    let minutes = Int((Double(seconds) / 60).rounded())
+    return String(format: "%d:%02d", minutes / 60, minutes % 60)
+}
+
+func tildePath(_ path: String) -> String {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    if path == home { return "~" }
+    if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
+    return path
+}

@@ -1,0 +1,121 @@
+# termtime
+
+<img src="app/icon/preview.png" alt="Termtime icon" width="128" align="right">
+
+Tracks how long you actively work in each project folder in Terminal, and turns it into timesheets.
+A macOS menu bar app shows today's total and a per-project breakdown; a zsh hook does the logging.
+
+<img src="app/icon/menubar-preview.png" alt="Menu bar icon, idle and tracking, in light and dark menu bars" width="352">
+
+## Requirements
+
+- macOS 13 or later
+- zsh (the macOS default shell)
+- python3 (comes with the Xcode command line tools)
+- To build the app: Xcode, or the command line tools (with Xcode installed, the build script uses it automatically)
+
+## How it works
+
+1. **A zsh hook** (`shell/termtime.zsh`) writes one line to `~/.termtime/activity.log` whenever you
+   open a tab, change folder, run a command, a command finishes, or you type at the prompt
+   (at most once every 30 seconds). It records the time, the tab and the folder. It never records
+   the commands you type.
+2. **The `termtime` command** reads that log and adds up active time per project:
+   - The time between two events counts as work, but any gap longer than the idle threshold
+     (5 minutes by default) only counts as 5 minutes. Walking away doesn't inflate the timesheet.
+   - All tabs share one timeline, so two open tabs never double-count. Each moment goes to the
+     folder that saw the most recent activity.
+   - A folder maps to a project by your `[projects]` list first, then by its git repository name,
+     then by its first folder under `~/Development`, `~/Projects`, `~/Code` or `~/Sites`. Anything else is
+     `(unassigned)`.
+3. **Termtime.app**, a menu bar app (`app/`), shows today's total in the menu bar and a panel with
+   today, this week and this month per project, plus CSV export. Its settings window covers the
+   idle threshold, long commands, rounding, project names and grouping, menu bar display, refresh
+   rate and launch at login. It adds the shell hook to `~/.zshrc` on first launch, and can remove it again from Settings.
+   (`extras/termtime.1m.sh` is a lighter SwiftBar alternative.)
+
+Everything stays on your Mac. It needs only zsh (the macOS default) and python3 (comes with the
+Xcode command line tools: run `xcode-select --install` if `python3` asks for it).
+
+## Install
+
+The menu bar app (needs macOS 13+ and Xcode or the command line tools):
+
+```bash
+app/build-app.sh --install     # builds, copies to ~/Applications and opens it
+```
+
+On first launch the app appends two lines to the end of `~/.zshrc` (a comment and a `source` line
+ending in `# termtime`) and keeps a copy of your original at `~/.zshrc.termtime-backup`. If
+`~/.zshrc` is a symlink, the file it points to is edited and the link is left alone. Open a new
+Terminal tab to start tracking. It only does this once: to take it out, use Settings > Tracking >
+"Remove from ~/.zshrc" (it won't be added back), and "Add again" puts it back.
+
+For the `termtime` command line tool as well:
+
+```bash
+./install.sh
+```
+
+It links `termtime` into `~/.local/bin` and prints the `~/.zshrc` line, without editing the file.
+
+## Use
+
+```bash
+termtime                     # today so far, and which project this folder counts toward
+termtime report              # this week as a grid, projects by day
+termtime report --last-week
+termtime report --month      # per-day list
+termtime csv --last-month -o ~/Desktop/november.csv
+termtime folders             # every folder seen and its project: handy for setting up [projects]
+termtime config              # where the settings file is
+```
+
+Ranges: `--today`, `--yesterday`, `--week`, `--last-week`, `--month`, `--last-month`, or
+`--from 2026-12-01 --to 2026-12-15`.
+
+## Settings
+
+`~/.termtime/config.ini`:
+
+```ini
+[settings]
+idle_minutes = 5            # longest gap that still counts as working
+long_command_minutes = 0    # count running builds/tests up to this long (0 = treat like idle)
+auto_project = git          # git | roots | none
+roots = ~/Development, ~/Projects, ~/Code, ~/Sites
+round_minutes = 0           # round daily totals up to 6 or 15 minutes for billing
+hide_unassigned = false
+
+[projects]
+~/Code/acme-site = Acme website
+~/Code/acme-* = Acme        # globs work; the longest match wins
+```
+
+## How the app and the command fit together
+
+The app bundles the `termtime` script and the zsh hook, copies them into `~/.termtime/app/` on
+launch, and runs `termtime summary` (JSON) every minute. Settings are saved with
+`termtime config --set-json`, so the app and the command always read the same
+`~/.termtime/config.ini`.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+## Known limits (v1)
+
+- zsh only. Bash and fish would need their own hook.
+- Time reading docs or in your editor counts only if Terminal sees activity within the idle window.
+- After each break, up to one idle window (5 minutes) is credited to the folder you left.
+
+## Privacy
+
+Everything stays on your Mac. The log holds timestamps, a tab id and the folder you were in; the
+commands you type are never recorded, and nothing is sent anywhere.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

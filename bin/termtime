@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""termtime: turn Terminal activity logs into per-project timesheets.
+
+Reads the log written by shell/termtime.zsh and works out how long you were
+actively working in each project folder. Only active time counts: any gap
+between two events longer than the idle threshold is cut down to that
+threshold, so leaving a tab open overnight adds at most a few minutes.
+
+Usage:
+  termtime status                    today's totals and the current folder's project
+  termtime report [range] [--by-day] weekly grid (default) or a per-day list
+  termtime csv [range] [-o FILE]     date,project,hours rows for a spreadsheet or invoice
+  termtime folders [range]           every folder seen and the project it maps to
+  termtime config                    print the config path, creating a starter one
+  termtime summary                   today/week/month as JSON, for the menu bar app
+
+Range options: --today, --yesterday, --week (default), --last-week, --month,
+--last-month, or --from YYYY-MM-DD [--to YYYY-MM-DD].
+"""
+
+from __future__ import annotations
+
+import argparse
+import configparser
+import csv
+import fnmatch
+import json
+import os
+import sys
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+HOME = Path.home()
+DATA_DIR = Path(os.environ.get("TERMTIME_DIR", HOME / ".termtime"))
+LOG_PATH = Path(os.environ.get("TERMTIME_LOG", DATA_DIR / "activity.log"))
+CONFIG_PATH = Path(os.environ.get("TERMTIME_CONFIG", DATA_DIR / "config.ini"))
+UNASSIGNED = "(unassigned)"
+
+STARTER_CONFIG = """\
+# termtime settings. Lines starting with # are comments.
+
+[settings]
+# A gap longer than this between two bits of activity counts only as this many minutes.
+idle_minutes = 5
+# While a command is running (a build, tests), count up to this many minutes of it.
+# 0 means running commands are treated like any other gap (capped at idle_minutes).
+long_command_minutes = 0
+# How to name a folder that isn't listed under [projects]:
+#   git   = the name of the git repository it's in, else (unassigned)
+#   roots = the first folder under one of the roots below, e.g. ~/Projects/acme -> acme
+#   none  = (unassigned)
+auto_project = git
+roots = ~/Development, ~/Projects, ~/Code, ~/Sites
+# Round each project's daily total up to this many minutes (6 or 15 for billing). 0 = no rounding.
+round_minutes = 0
+# Leave (unassigned) time out of reports.
+hide_unassigned = false
+
+[projects]
+# folder (or glob) = Project name. The longest matching folder wins.
+# ~/Code/acme-site = Acme website
+# ~/Code/acme-* = Acme
+"""
+
+
+@dataclass
+class Settings:
+    idle: int = 300
+    long_cmd: int = 0
+    auto: str = "git"
+    roots: tuple = ()
+    round_minutes: int = 0
+    hide_unassigned: bool = False
+    projects: tuple = ()  # (pattern, name) sorted longest first
+
+
+def expand(p: str) -> str:
+    return os.path.normpath(os.path.expanduser(p.strip()))
+
+
+def load_settings(path: Path = CONFIG_PATH) -> Settings:
+    cp = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+    cp.optionxform = str  # keep folder names' case
+    if path.exists():
+        cp.read(path)
+    s = cp["settings"] if cp.has_section("settings") else {}
+    roots = tuple(expand(r) for r in s.get("roots", "~/Development, ~/Projects, ~/Code, ~/Sites").split(",") if r.strip())
+    projects = []
+    if cp.has_section("projects"):
+        for pattern, name in cp.items("projects"):
+            projects.append((expand(pattern), name.strip()))
+    projects.sort(key=lambda pn: len(pn[0]), reverse=True)
+    return Settings(
+        idle=int(float(s.get("idle_minutes", 5)) * 60),
+        long_cmd=int(float(s.get("long_command_minutes", 0)) * 60),
+        auto=s.get("auto_project", "git").strip().lower(),
+        roots=roots,
+        round_minutes=int(s.get("round_minutes", 0)),
+        hide_unassigned=str(s.get("hide_unassigned", "false")).strip().lower() in ("1", "true", "yes"),
+        projects=tuple(projects),
+    )
+
+
+class Mapper:
+    """Maps a folder to a project name, caching the answer per folder."""
+
+    def __init__(self, settings: Settings):
+        self.s = settings
+        self.cache: dict[str, str] = {}
+
+    def __call__(self, folder: str) -> str:
+        if folder not in self.cache:
+            self.cache[folder] = self._resolve(folder)
+        return self.cache[folder]
+
+    def _resolve(self, folder: str) -> str:
+        f = os.path.normpath(folder)
+        fl = f.lower()  # macOS folders are usually case-insensitive
+        for pattern, name in self.s.projects:
+            pl = pattern.lower()
+            if any(c in pattern for c in "*?["):
+                # A glob matches the folder itself or any parent of it.
+                parts = Path(f).parts
+                for i in range(len(parts), 0, -1):
+                    if fnmatch.fnmatch(str(Path(*parts[:i])).lower(), pl):
+                        return name
+            elif fl == pl or fl.startswith(pl.rstrip("/") + "/"):
+                return name
+        if self.s.auto == "git":
+            root = git_root(f)
+            if root:
+                return os.path.basename(root)
+        if self.s.auto in ("git", "roots"):
+            for r in self.s.roots:
+                rl = r.lower().rstrip("/") + "/"
+                if fl.startswith(rl):
+                    return Path(f).parts[len(Path(r).parts)]
+        return UNASSIGNED
+
+
+def git_root(folder: str) -> str | None:
+    p = Path(folder)
+    for candidate in (p, *p.parents):
+        if candidate == HOME or candidate == candidate.parent:
+            break
+        if (candidate / ".git").exists():
+            return str(candidate)
+    return None
+
+
+@dataclass
+class Event:
+    t: int
+    session: str
+    kind: str
+    folder: str
+
+
+def read_events(path: Path = LOG_PATH, start: int | None = None, end: int | None = None):
+    """Yield events sorted by time. Malformed lines are skipped."""
+    events = []
+    if not path.exists():
+        return events
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            parts = line.rstrip("\n").split("\t", 3)
+            if len(parts) != 4 or not parts[0].isdigit():
+                continue
+            t = int(parts[0])
+            # Read a little either side of the range so the edges are worked out correctly.
+            if start is not None and t < start - 86400:
+                continue
+            if end is not None and t > end + 86400:
+                continue
+            events.append(Event(t, parts[1], parts[2], parts[3]))
+    events.sort(key=lambda e: e.t)
+    return events
+
+
+def active_spans(events, settings: Settings):
+    """Yield (start, seconds, folder) for each stretch of active time.
+
+    All Terminal tabs share one timeline, so two tabs open at once never
+    double-count: each moment goes to whichever folder saw the latest activity.
+    """
+    for i, e in enumerate(events):
+        if e.kind == "exit" or i + 1 >= len(events):
+            continue
+        gap = events[i + 1].t - e.t
+        cap = max(settings.idle, settings.long_cmd) if e.kind == "cmd" else settings.idle
+        secs = min(gap, cap)
+        if secs > 0:
+            yield e.t, secs, e.folder
+
+
+def tally(events, settings: Settings, start: int, end: int):
+    """Return {(date, project): seconds} and {folder: seconds} for the range."""
+    mapper = Mapper(settings)
+    by_day: dict[tuple, int] = defaultdict(int)
+    by_folder: dict[str, int] = defaultdict(int)
+    for t, secs, folder in active_spans(events, settings):
+        # Clip each span to the range and split it at midnight.
+        s, e = max(t, start), min(t + secs, end)
+        while s < e:
+            d = datetime.fromtimestamp(s).date()
+            midnight = int(datetime.combine(d + timedelta(days=1), datetime.min.time()).timestamp())
+            chunk = min(e, midnight) - s
+            project = mapper(folder)
+            if not (settings.hide_unassigned and project == UNASSIGNED):
+                by_day[(d, project)] += chunk
+                by_folder[folder] += chunk
+            s += chunk
+    if settings.round_minutes > 0:
+        step = settings.round_minutes * 60
+        by_day = {k: -(-v // step) * step for k, v in by_day.items()}
+    return by_day, by_folder, mapper
+
+
+def day_start(d: date) -> int:
+    return int(datetime.combine(d, datetime.min.time()).timestamp())
+
+
+def resolve_range(args, today: date | None = None):
+    today = today or date.today()
+    if args.from_:
+        first = date.fromisoformat(args.from_)
+        last = date.fromisoformat(args.to) if args.to else today
+    elif args.today:
+        first = last = today
+    elif args.yesterday:
+        first = last = today - timedelta(days=1)
+    elif args.last_week:
+        first = today - timedelta(days=today.weekday() + 7)
+        last = first + timedelta(days=6)
+    elif args.month:
+        first, last = today.replace(day=1), today
+    elif args.last_month:
+        last = today.replace(day=1) - timedelta(days=1)
+        first = last.replace(day=1)
+    else:  # this week, Monday to today
+        first, last = today - timedelta(days=today.weekday()), today
+    return first, last
+
+
+def fmt(secs: int) -> str:
+    m = int(round(secs / 60))
+    return f"{m // 60}:{m % 60:02d}" if m else "-"
+
+
+def cmd_report(args, settings):
+    first, last = resolve_range(args)
+    start, end = day_start(first), day_start(last + timedelta(days=1))
+    by_day, _, _ = tally(read_events(LOG_PATH, start, end), settings, start, end)
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    projects = sorted({p for (_, p) in by_day}, key=lambda p: (p == UNASSIGNED, p.lower()))
+    print(f"Timesheet {first.isoformat()} to {last.isoformat()}  (hours:minutes)\n")
+    if not projects:
+        print("No activity recorded in this range.")
+        return
+    if args.by_day or len(days) > 7:
+        for d in days:
+            rows = [(p, by_day.get((d, p), 0)) for p in projects if by_day.get((d, p))]
+            if not rows:
+                continue
+            print(f"{d:%a %d %b}  {fmt(sum(s for _, s in rows)):>6}")
+            for p, s in rows:
+                print(f"    {p:<30} {fmt(s):>6}")
+        total = sum(by_day.values())
+        print(f"\nTotal {fmt(total)}")
+        return
+    w = max(12, max(len(p) for p in projects) + 2)
+    print(f"{'Project':<{w}}" + "".join(f"{d:%a %d}".rjust(8) for d in days) + "   Total")
+    for p in projects:
+        row = [by_day.get((d, p), 0) for d in days]
+        print(f"{p:<{w}}" + "".join(fmt(s).rjust(8) for s in row) + fmt(sum(row)).rjust(8))
+    totals = [sum(by_day.get((d, p), 0) for p in projects) for d in days]
+    print(f"{'Total':<{w}}" + "".join(fmt(s).rjust(8) for s in totals) + fmt(sum(totals)).rjust(8))
+
+
+def cmd_csv(args, settings):
+    first, last = resolve_range(args)
+    start, end = day_start(first), day_start(last + timedelta(days=1))
+    by_day, _, _ = tally(read_events(LOG_PATH, start, end), settings, start, end)
+    out = open(args.output, "w", newline="") if args.output else sys.stdout
+    w = csv.writer(out)
+    w.writerow(["date", "project", "hours", "minutes"])
+    for (d, p), s in sorted(by_day.items(), key=lambda kv: (kv[0][0], kv[0][1].lower())):
+        w.writerow([d.isoformat(), p, f"{s / 3600:.2f}", int(round(s / 60))])
+    if args.output:
+        out.close()
+        print(f"Wrote {args.output}", file=sys.stderr)
+
+
+def cmd_folders(args, settings):
+    first, last = resolve_range(args)
+    start, end = day_start(first), day_start(last + timedelta(days=1))
+    _, by_folder, mapper = tally(read_events(LOG_PATH, start, end), settings, start, end)
+    if not by_folder:
+        print("No activity recorded in this range.")
+        return
+    for folder, s in sorted(by_folder.items(), key=lambda kv: -kv[1]):
+        shown = folder.replace(str(HOME), "~", 1)
+        print(f"{fmt(s):>6}  {mapper(folder):<24} {shown}")
+
+
+def cmd_status(args, settings):
+    today = date.today()
+    start, end = day_start(today), int(datetime.now().timestamp()) + 1
+    events = read_events(LOG_PATH, start, end)
+    by_day, _, mapper = tally(events, settings, start, end)
+    here = mapper(os.getcwd())
+    print(f"This folder counts toward: {here}")
+    if not LOG_PATH.exists():
+        print(f"No log at {LOG_PATH} yet: is termtime.zsh sourced in ~/.zshrc?")
+        return
+    if not by_day:
+        print("No activity recorded today.")
+        return
+    print(f"Today {fmt(sum(by_day.values()))}")
+    for (_, p), s in sorted(by_day.items(), key=lambda kv: -kv[1]):
+        print(f"    {p:<30} {fmt(s):>6}")
+
+
+def week_month_bounds(today: date):
+    week0 = today - timedelta(days=today.weekday())
+    return week0, today.replace(day=1)
+
+
+def cmd_summary(args, settings):
+    """Everything the menu bar app shows, as one JSON object."""
+    now = int(datetime.now().timestamp())
+    today = date.today()
+    week0, month0 = week_month_bounds(today)
+    first = min(week0, month0)
+    events = read_events(LOG_PATH, day_start(first), now + 1)
+    by_day, by_folder, mapper = tally(events, settings, day_start(first), now + 1)
+
+    def projects_since(d0):
+        totals = defaultdict(int)
+        for (d, p), secs in by_day.items():
+            if d >= d0:
+                totals[p] += secs
+        return [{"name": p, "seconds": v} for p, v in sorted(totals.items(), key=lambda kv: -kv[1])]
+
+    last = events[-1] if events else None
+    active = bool(last and last.kind != "exit" and now - last.t <= settings.idle)
+    out = {
+        "generated": now,
+        "log_exists": LOG_PATH.exists(),
+        "log_path": str(LOG_PATH),
+        "config_path": str(CONFIG_PATH),
+        "active": active,
+        "current_folder": last.folder if last else None,
+        "current_project": mapper(last.folder) if last else None,
+        "last_event": last.t if last else None,
+        "today": projects_since(today),
+        "week": projects_since(week0),
+        "month": projects_since(month0),
+        "folders": [
+            {"folder": f, "project": mapper(f), "seconds": v}
+            for f, v in sorted(by_folder.items(), key=lambda kv: -kv[1])
+        ],
+    }
+    json.dump(out, sys.stdout)
+    print()
+
+
+def settings_to_dict(s: Settings) -> dict:
+    home = str(HOME)
+
+    def tilde(p):
+        return "~" + p[len(home):] if p == home or p.startswith(home + "/") else p
+
+    return {
+        "idle_minutes": s.idle / 60,
+        "long_command_minutes": s.long_cmd / 60,
+        "auto_project": s.auto,
+        "roots": [tilde(r) for r in s.roots],
+        "round_minutes": s.round_minutes,
+        "hide_unassigned": s.hide_unassigned,
+        "projects": [{"folder": tilde(f), "name": n} for f, n in sorted(s.projects, key=lambda pn: pn[0].lower())],
+    }
+
+
+def write_config(d: dict, path: Path = CONFIG_PATH):
+    """Write settings from a dict (the shape settings_to_dict returns)."""
+
+    def num(v):
+        v = float(v)
+        return str(int(v)) if v == int(v) else str(v)
+
+    auto = str(d.get("auto_project", "git"))
+    if auto not in ("git", "roots", "none"):
+        raise ValueError(f"auto_project must be git, roots or none, not {auto!r}")
+    lines = [
+        "# termtime settings. Edited by Termtime.app or by hand; see README.md.",
+        "",
+        "[settings]",
+        f"idle_minutes = {num(d.get('idle_minutes', 5))}",
+        f"long_command_minutes = {num(d.get('long_command_minutes', 0))}",
+        f"auto_project = {auto}",
+        "roots = " + ", ".join(r.replace(",", "") for r in d.get("roots", []) if r.strip()),
+        f"round_minutes = {int(d.get('round_minutes', 0))}",
+        f"hide_unassigned = {'true' if d.get('hide_unassigned') else 'false'}",
+        "",
+        "[projects]",
+        "# folder (or glob) = Project name. The longest matching folder wins.",
+    ]
+    for pr in d.get("projects", []):
+        folder, name = str(pr.get("folder", "")).strip(), str(pr.get("name", "")).strip()
+        if folder and name and "=" not in folder and "\n" not in folder + name:
+            lines.append(f"{folder} = {name}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("\n".join(lines) + "\n")
+    tmp.replace(path)
+
+
+def cmd_config(args, settings):
+    if args.json:
+        json.dump(settings_to_dict(settings), sys.stdout)
+        print()
+        return
+    if args.set_json:
+        write_config(json.load(sys.stdin))
+        json.dump(settings_to_dict(load_settings()), sys.stdout)
+        print()
+        return
+    if not CONFIG_PATH.exists():
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG_PATH.write_text(STARTER_CONFIG)
+        print(f"Created {CONFIG_PATH}")
+    else:
+        print(CONFIG_PATH)
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="termtime", description="Timesheets from Terminal activity.")
+    sub = ap.add_subparsers(dest="cmd")
+
+    def add_range(p):
+        g = p.add_mutually_exclusive_group()
+        for flag in ("today", "yesterday", "week", "last-week", "month", "last-month"):
+            g.add_argument(f"--{flag}", action="store_true")
+        g.add_argument("--from", dest="from_", metavar="YYYY-MM-DD")
+        p.add_argument("--to", metavar="YYYY-MM-DD")
+
+    p = sub.add_parser("report", help="timesheet grid")
+    add_range(p)
+    p.add_argument("--by-day", action="store_true", help="list each day instead of a grid")
+    p = sub.add_parser("csv", help="export date,project,hours")
+    add_range(p)
+    p.add_argument("-o", "--output", help="write to a file instead of the screen")
+    p = sub.add_parser("folders", help="folders seen and their projects")
+    add_range(p)
+    sub.add_parser("status", help="today so far")
+    sub.add_parser("summary", help="today, week and month as JSON (used by Termtime.app)")
+    p = sub.add_parser("config", help="create or locate the config file")
+    p.add_argument("--json", action="store_true", help="print the settings as JSON")
+    p.add_argument("--set-json", action="store_true", help="replace the settings with JSON read from stdin")
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    settings = load_settings()
+    handler = {
+        "report": cmd_report,
+        "csv": cmd_csv,
+        "folders": cmd_folders,
+        "status": cmd_status,
+        "summary": cmd_summary,
+        "config": cmd_config,
+        None: cmd_status,
+    }[args.cmd]
+    handler(args, settings)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BrokenPipeError:  # e.g. `termtime report | head`
+        sys.stderr.close()
