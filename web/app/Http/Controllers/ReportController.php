@@ -52,12 +52,12 @@ class ReportController extends Controller
 
         return response()->streamDownload(function () use ($rows, $withPerson) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, array_merge(['date'], $withPerson ? ['person'] : [], ['client', 'project', 'hours']), ',', '"', '');
+            fputcsv($out, array_merge(['date'], $withPerson ? ['person'] : [], ['client', 'project', 'hours', 'real_hours', 'adjustment_hours', 'adjusted']), ',', '"', '');
             foreach ($rows as $r) {
                 fputcsv($out, array_merge(
                     [$r['date']],
                     $withPerson ? [$this->cell($r['person']?->name)] : [],
-                    [$this->cell($r['client']?->name), $this->cell($r['project']?->name ?? '(unassigned)'), number_format($r['seconds'] / 3600, 2, '.', '')],
+                    [$this->cell($r['client']?->name), $this->cell($r['project']?->name ?? '(unassigned)'), number_format($r['seconds'] / 3600, 2, '.', ''), number_format($r['real_seconds'] / 3600, 2, '.', ''), number_format($r['ledger_seconds'] / 3600, 2, '.', ''), $r['adjusted'] ? 'yes' : 'no'],
                 ), ',', '"', '');
             }
             fclose($out);

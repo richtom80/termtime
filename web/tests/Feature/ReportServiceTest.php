@@ -169,7 +169,8 @@ class ReportServiceTest extends TestCase
 
         $days = ReportService::for($nz)->byDay($range);
 
-        $this->assertSame([['date' => '2026-12-01', 'seconds' => 1800], ['date' => '2026-12-02', 'seconds' => 1800]], $days);
+        $this->assertSame([1800, 1800], array_column($days, 'seconds'));
+        $this->assertSame(['2026-12-01', '2026-12-02'], array_column($days, 'date'));
         $this->assertSame(3600, ReportService::for($nz)->byProject($range)[0]['seconds']);
     }
 

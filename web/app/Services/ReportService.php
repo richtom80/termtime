@@ -7,17 +7,20 @@ use App\Models\Client;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\DateRange;
-use Carbon\CarbonInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Facades\DB;
 
 /**
- * The only place reports read time_segments. Every query is scoped to what the viewer's role may see:
- *  individual: their own segments (history is theirs even after an assignment is removed)
+ * The only place reports read time (time_segments and time_entries, via DailyTotals). Every query is
+ * scoped to what the viewer's role may see:
+ *  individual: their own time (history is theirs even after an assignment is removed)
  *  project:    all people's time on projects they are currently assigned to; never unassigned time or people
  *  accounting: all projects and clients; never unassigned time or people
  *  admin:      everything
+ *
+ * Every row's `seconds` is BILLABLE time (rounded up per person, project and day); `real_seconds` is
+ * recorded + manual time, `ledger_seconds` the manual time and adjustments inside it, and `adjusted`
+ * says a human change is part of the row. Days are each person's own local days.
  */
 class ReportService
 {
@@ -28,78 +31,76 @@ class ReportService
         return new self($viewer);
     }
 
-    /** @return list<array{project: ?Project, client: ?Client, seconds: int}> */
+    /** @return list<array{project: ?Project, client: ?Client, seconds: int, real_seconds: int, ledger_seconds: int, adjusted: bool}> */
     public function byProject(DateRange $range): array
     {
-        $rows = $this->aggregate($range->start, $range->end, ['project_id' => 'ts.project_id']);
-        $projects = Project::with('client')->whereIn('id', $rows->pluck('project_id')->filter())->get()->keyBy('id');
+        $groups = $this->group($this->cells($range), fn ($c) => (string) $c['project_id']);
+        $projects = Project::with('client')->whereIn('id', array_filter(array_column($groups, 'project_id')))->get()->keyBy('id');
 
-        return $rows->map(fn ($r) => [
-            'project' => $projects[$r->project_id] ?? null,
-            'client' => ($projects[$r->project_id] ?? null)?->client,
-            'seconds' => (int) $r->seconds,
-        ])->sortBy(fn ($r) => [$r['project'] === null ? 1 : 0, $r['client']?->name ?? '', $r['project']?->name ?? ''])
+        return collect($groups)->map(fn ($g) => [
+            'project' => $projects[$g['project_id']] ?? null,
+            'client' => ($projects[$g['project_id']] ?? null)?->client,
+        ] + $this->figures($g))
+            ->sortBy(fn ($r) => [$r['project'] === null ? 1 : 0, $r['client']?->name ?? '', $r['project']?->name ?? ''])
             ->values()->all();
     }
 
-    /** @return list<array{client: ?Client, seconds: int}> */
+    /** @return list<array{client: ?Client, seconds: int, real_seconds: int, ledger_seconds: int, adjusted: bool}> */
     public function byClient(DateRange $range): array
     {
-        $rows = $this->aggregate($range->start, $range->end, ['client_id' => 'p.client_id']);
-        $clients = Client::whereIn('id', $rows->pluck('client_id')->filter())->get()->keyBy('id');
+        $cells = $this->cells($range);
+        $clientOf = Project::whereIn('id', array_filter(array_column($cells, 'project_id')))->pluck('client_id', 'id');
+        $cells = array_map(fn ($c) => $c + ['client_id' => $clientOf[$c['project_id']] ?? null], $cells);
 
-        return $rows->map(fn ($r) => ['client' => $clients[$r->client_id] ?? null, 'seconds' => (int) $r->seconds])
+        $groups = $this->group($cells, fn ($c) => (string) $c['client_id']);
+        $clients = Client::whereIn('id', array_filter(array_column($groups, 'client_id')))->get()->keyBy('id');
+
+        return collect($groups)->map(fn ($g) => ['client' => $clients[$g['client_id']] ?? null] + $this->figures($g))
             ->sortBy(fn ($r) => [$r['client'] === null ? 1 : 0, $r['client']?->name ?? ''])->values()->all();
     }
 
-    /** One entry per local day in the range, including empty days. @return list<array{date: string, seconds: int}> */
+    /** One entry per local day in the range, including empty days. @return list<array{date: string, seconds: int, real_seconds: int, ledger_seconds: int, adjusted: bool}> */
     public function byDay(DateRange $range): array
     {
-        return array_map(fn ($day) => [
-            'date' => $day['date'],
-            'seconds' => (int) ($this->aggregate($day['start'], $day['end'], [])->first()->seconds ?? 0),
-        ], $range->days());
+        $groups = collect($this->group($this->cells($range), fn ($c) => $c['date']))->keyBy('date');
+
+        return array_map(fn ($day) => ['date' => $day['date']] + $this->figures($groups[$day['date']] ?? null), $range->days());
     }
 
-    /** @return list<array{user: User, seconds: int}> */
+    /** @return list<array{user: User, seconds: int, real_seconds: int, ledger_seconds: int, adjusted: bool}> */
     public function byPerson(DateRange $range): array
     {
         throw_unless($this->viewer->role === Role::Admin, AuthorizationException::class);
 
-        $rows = $this->aggregate($range->start, $range->end, ['user_id' => 'ts.user_id']);
-        $users = User::whereIn('id', $rows->pluck('user_id'))->get()->keyBy('id');
+        $groups = $this->group($this->cells($range), fn ($c) => (string) $c['user_id']);
+        $users = User::whereIn('id', array_column($groups, 'user_id'))->get()->keyBy('id');
 
-        return $rows->map(fn ($r) => ['user' => $users[$r->user_id], 'seconds' => (int) $r->seconds])
+        return collect($groups)->map(fn ($g) => ['user' => $users[$g['user_id']]] + $this->figures($g))
             ->sortBy(fn ($r) => $r['user']->name)->values()->all();
     }
 
     /**
      * Per local day and project (and per person for admins), for the CSV export and tables.
      *
-     * @return list<array{date: string, person: ?User, client: ?Client, project: ?Project, seconds: int}>
+     * @return list<array{date: string, person: ?User, client: ?Client, project: ?Project, seconds: int, real_seconds: int, ledger_seconds: int, adjusted: bool}>
      */
     public function rows(DateRange $range): array
     {
         $withPerson = $this->viewer->role === Role::Admin;
-        $group = ['project_id' => 'ts.project_id'] + ($withPerson ? ['user_id' => 'ts.user_id'] : []);
-        $out = [];
+        $groups = $this->group($this->cells($range), fn ($c) => $c['date'].'|'.$c['project_id'].($withPerson ? '|'.$c['user_id'] : ''));
+        $projects = Project::with('client')->whereIn('id', array_filter(array_column($groups, 'project_id')))->get()->keyBy('id');
+        $users = $withPerson ? User::whereIn('id', array_column($groups, 'user_id'))->get()->keyBy('id') : collect();
 
-        foreach ($range->days() as $day) {
-            $rows = $this->aggregate($day['start'], $day['end'], $group);
-            $projects = Project::with('client')->whereIn('id', $rows->pluck('project_id')->filter())->get()->keyBy('id');
-            $users = $withPerson ? User::whereIn('id', $rows->pluck('user_id'))->get()->keyBy('id') : collect();
+        $out = array_map(function ($g) use ($projects, $users, $withPerson) {
+            $project = $projects[$g['project_id']] ?? null;
 
-            foreach ($rows as $r) {
-                $project = $projects[$r->project_id] ?? null;
-                $out[] = [
-                    'date' => $day['date'],
-                    'person' => $withPerson ? $users[$r->user_id] : null,
-                    'client' => $project?->client,
-                    'project' => $project,
-                    'seconds' => (int) $r->seconds,
-                ];
-            }
-        }
+            return [
+                'date' => $g['date'],
+                'person' => $withPerson ? $users[$g['user_id']] : null,
+                'client' => $project?->client,
+                'project' => $project,
+            ] + $this->figures($g);
+        }, $groups);
 
         usort($out, fn ($a, $b) => [$a['date'], $a['person']?->name, $a['client']?->name, $a['project']?->name]
             <=> [$b['date'], $b['person']?->name, $b['client']?->name, $b['project']?->name]);
@@ -107,53 +108,59 @@ class ReportService
         return $out;
     }
 
-    /**
-     * @param  array<string, string>  $group  alias => column
-     * @return \Illuminate\Support\Collection<int, object>
-     */
-    private function aggregate(CarbonInterface $from, CarbonInterface $to, array $group)
+    /** @return list<array<string, mixed>> */
+    private function cells(DateRange $range): array
     {
-        $fromS = $from->utc()->format('Y-m-d H:i:s');
-        $toS = $to->utc()->format('Y-m-d H:i:s');
-
-        $query = DB::table('time_segments as ts')
-            ->leftJoin('projects as p', 'p.id', '=', 'ts.project_id')
-            ->where('ts.started_at', '<', $toS)
-            ->where('ts.ended_at', '>', $fromS);
-
-        $this->scope($query);
-
-        [$expr, $bindings] = $this->clippedSeconds($fromS, $toS);
-        $query->selectRaw("SUM({$expr}) as seconds", $bindings);
-
-        foreach ($group as $alias => $column) {
-            $query->addSelect("{$column} as {$alias}")->groupBy($column);
+        $days = $range->days();
+        if ($days === []) {
+            return [];
         }
 
-        return $query->get()->filter(fn ($r) => (int) $r->seconds > 0)->values();
+        return DailyTotals::compute($days[0]['date'], $days[array_key_last($days)]['date'], fn (Builder $q) => $this->scope($q));
+    }
+
+    /**
+     * Sum cells that share a key. Each group keeps the first cell's user_id, project_id and date.
+     *
+     * @param  list<array<string, mixed>>  $cells
+     * @return list<array<string, mixed>>
+     */
+    private function group(array $cells, callable $key): array
+    {
+        $groups = [];
+        foreach ($cells as $c) {
+            $g = &$groups[$key($c)];
+            $g ??= ['user_id' => $c['user_id'], 'project_id' => $c['project_id'], 'date' => $c['date'],
+                'client_id' => $c['client_id'] ?? null, 'billable' => 0, 'real' => 0, 'ledger' => 0, 'adjusted' => false];
+            $g['billable'] += $c['billable'];
+            $g['real'] += $c['real'];
+            $g['ledger'] += $c['ledger'];
+            $g['adjusted'] = $g['adjusted'] || $c['adjusted'];
+            unset($g);
+        }
+
+        return array_values($groups);
+    }
+
+    /** @param  array<string, mixed>|null  $g @return array{seconds: int, real_seconds: int, ledger_seconds: int, adjusted: bool} */
+    private function figures(?array $g): array
+    {
+        return [
+            'seconds' => (int) ($g['billable'] ?? 0),
+            'real_seconds' => (int) ($g['real'] ?? 0),
+            'ledger_seconds' => (int) ($g['ledger'] ?? 0),
+            'adjusted' => (bool) ($g['adjusted'] ?? false),
+        ];
     }
 
     private function scope(Builder $query): void
     {
         match ($this->viewer->role) {
-            Role::Individual => $query->where('ts.user_id', $this->viewer->id),
-            Role::Project => $query->whereIn('ts.project_id', fn ($q) => $q->select('project_id')->from('project_user')
+            Role::Individual => $query->where('user_id', $this->viewer->id),
+            Role::Project => $query->whereIn('project_id', fn ($q) => $q->select('project_id')->from('project_user')
                 ->where('user_id', $this->viewer->id)->whereNull('removed_at')),
-            Role::Accounting => $query->whereNotNull('ts.project_id'),
+            Role::Accounting => $query->whereNotNull('project_id'),
             Role::Admin => null,
         };
-    }
-
-    /** Seconds of each segment that fall inside [from, to), computed in SQL. @return array{0: string, 1: list<string>} */
-    private function clippedSeconds(string $from, string $to): array
-    {
-        if (DB::connection()->getDriverName() === 'sqlite') {
-            return [
-                "(strftime('%s', min(ts.ended_at, ?)) - strftime('%s', max(ts.started_at, ?)))",
-                [$to, $from],
-            ];
-        }
-
-        return ['TIMESTAMPDIFF(SECOND, GREATEST(ts.started_at, ?), LEAST(ts.ended_at, ?))', [$from, $to]];
     }
 }

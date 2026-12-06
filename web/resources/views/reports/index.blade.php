@@ -50,7 +50,11 @@
                         <td class="p-3">
                             <div class="bg-indigo-100 h-3 rounded" style="width: {{ round($row['seconds'] / $max * 100) }}%"></div>
                         </td>
-                        <td class="p-3 text-right tabular-nums">{{ $hm($row['seconds']) }}</td>
+                        <td class="p-3 text-right tabular-nums">
+                            {{ $hm($row['seconds']) }}
+                            @if ($row['real_seconds'] !== $row['seconds'])<span class="block text-xs text-gray-400">real {{ $hm($row['real_seconds']) }}</span>@endif
+                            @if ($row['adjusted'])<span class="block text-xs text-amber-600" title="Includes manual time or adjustments">adjusted</span>@endif
+                        </td>
                     </tr>
                 @empty
                     <tr><td class="p-6 text-gray-500">No time recorded in this range.</td></tr>

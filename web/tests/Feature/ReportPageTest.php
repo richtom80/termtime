@@ -116,8 +116,8 @@ class ReportPageTest extends TestCase
     {
         $rows = $this->csv($this->proj);
 
-        $this->assertSame(['date', 'client', 'project', 'hours'], $rows[0]);
-        $this->assertSame([['2026-12-01', 'Acme Ltd', 'Website', '3.00']], array_slice($rows, 1));
+        $this->assertSame(['date', 'client', 'project', 'hours', 'real_hours', 'adjustment_hours', 'adjusted'], $rows[0]);
+        $this->assertSame([['2026-12-01', 'Acme Ltd', 'Website', '3.00', '3.00', '0.00', 'no']], array_slice($rows, 1));
         $this->assertStringNotContainsString('Person', json_encode($rows));
     }
 
@@ -125,8 +125,8 @@ class ReportPageTest extends TestCase
     {
         $rows = $this->csv($this->admin);
 
-        $this->assertSame(['date', 'person', 'client', 'project', 'hours'], $rows[0]);
-        $this->assertContains(['2026-12-01', 'Ind Person', 'Acme Ltd', 'Website', '1.00'], $rows);
+        $this->assertSame(['date', 'person', 'client', 'project', 'hours', 'real_hours', 'adjustment_hours', 'adjusted'], $rows[0]);
+        $this->assertContains(['2026-12-01', 'Ind Person', 'Acme Ltd', 'Website', '1.00', '1.00', '0.00', 'no'], $rows);
     }
 
     public function test_csv_neutralises_formula_injection(): void
