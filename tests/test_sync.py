@@ -183,11 +183,47 @@ class RunSync(unittest.TestCase):
         self.assertEqual([len(b) for b in c.posted], [500, 200])
         self.assertEqual(r["uploaded"], 700)
 
+    def test_resync_uploads_history_again_using_the_current_project_links(self):
+        c = FakeClient(projects=[])  # nothing linked yet: everything goes up unassigned
+        tt.run_sync(acme_events(), self.s, c, self.state)
+        self.assertIsNone(c.posted[0][0]["project_id"])
+
+        c2 = FakeClient()  # the folder is now linked to server project 7
+        plain = tt.run_sync(acme_events(), self.s, c2, self.state)
+        again = tt.run_sync(acme_events(), self.s, c2, self.state, resync=True)
+
+        self.assertEqual(plain["uploaded"], 0)
+        self.assertEqual((again["status"], again["uploaded"]), ("ok", 1))
+        self.assertEqual(c2.posted[0][0]["project_id"], 7)
+
     def test_settings_snapshot_is_pushed(self):
         c = FakeClient()
         tt.run_sync(acme_events(), self.s, c, self.state)
 
         self.assertEqual(len(c.settings_pushed), 1)
+
+
+class ProjectList(unittest.TestCase):
+    def test_lists_the_projects_the_account_can_use(self):
+        r = tt.project_list(FakeClient(projects=[{"id": 7, "name": "Acme", "client": {"id": 1, "name": "Acme Ltd"}}]))
+
+        self.assertEqual(r, {"status": "ok", "projects": [{"id": 7, "name": "Acme", "client": "Acme Ltd"}]})
+
+    def test_reports_offline_and_auth_problems_instead_of_crashing(self):
+        self.assertEqual(tt.project_list(FakeClient(error=tt.Offline("down")))["status"], "offline")
+        self.assertEqual(tt.project_list(FakeClient(error=tt.AuthError("no")))["status"], "auth")
+
+    def test_not_connected_is_its_own_status(self):
+        with tempfile.TemporaryDirectory() as d:
+            old, tt.DATA_DIR = tt.DATA_DIR, Path(d)
+            try:
+                with mock.patch("sys.stdout", new=io.StringIO()) as out:
+                    code = tt.cmd_projects(None, None)
+            finally:
+                tt.DATA_DIR = old
+
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue()), {"status": "disconnected", "projects": []})
 
 
 class Stub(BaseHTTPRequestHandler):
@@ -357,6 +393,19 @@ class Account(HttpClient):
 
         self.assertEqual(code, 2)
         self.assertEqual(tt.account_info(self.dir)["last_status"], "auth")
+
+    def test_sync_resync_flag_reuploads_everything(self):
+        tt.save_credentials(self.url, Stub.token, self.dir)
+        s = tt.Settings(idle=300, auto="none", projects=(("/w/acme", "Acme"),))
+        posts = lambda: sum(1 for m, _, _ in Stub.seen if m == "POST")
+
+        with mock.patch.object(tt, "read_events", lambda *a, **k: acme_events()):
+            tt.cmd_sync(types.SimpleNamespace(resync=False), s)
+            tt.cmd_sync(types.SimpleNamespace(resync=False), s)
+            self.assertEqual(posts(), 1)
+            tt.cmd_sync(types.SimpleNamespace(resync=True), s)
+
+        self.assertEqual(posts(), 2)
 
     def test_logout_clears_the_status_too(self):
         tt.save_credentials(self.url, Stub.token, self.dir)

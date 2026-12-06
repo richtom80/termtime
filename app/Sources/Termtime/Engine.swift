@@ -12,6 +12,7 @@ final class Engine: ObservableObject {
     @Published var hookInstalled = ShellHook.isInstalled
     @Published var account = AccountStatus.disconnected
     @Published var syncing = false
+    @Published var siteProjects: [SiteProject] = []
 
     @Published var menuBarStyle: MenuBarStyle {
         didSet { UserDefaults.standard.set(menuBarStyle.rawValue, forKey: "menuBarStyle") }
@@ -162,12 +163,28 @@ final class Engine: ObservableObject {
                                input: Data((token.trimmingCharacters(in: .whitespacesAndNewlines) + "\n").utf8))
             lastError = nil
             await reloadAccount()
+            loadSiteProjects()
             syncNow()
             return true
         } catch {
             lastError = error.localizedDescription
             return false
         }
+    }
+
+    func loadSiteProjects() {
+        guard account.connected else { siteProjects = []; return }
+        Task {
+            if let data = try? await call(["projects"]),
+               let r = try? decoder.decode(SiteProjects.self, from: data), r.status == "ok" {
+                siteProjects = r.projects.sorted { $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending }
+            }
+        }
+    }
+
+    /// The website project a local project name is linked to (names match ignoring case), if any.
+    func siteProject(named name: String) -> SiteProject? {
+        siteProjects.first { $0.name.compare(name.trimmingCharacters(in: .whitespaces), options: .caseInsensitive) == .orderedSame }
     }
 
     func disconnect() {
@@ -177,12 +194,13 @@ final class Engine: ObservableObject {
         }
     }
 
-    func syncNow() {
+    /// `resync` uploads all history again, so time recorded before a folder was linked moves to its project.
+    func syncNow(resync: Bool = false) {
         guard account.connected, !syncing else { return }
         syncing = true
         Task {
             do {
-                _ = try await call(["sync"])
+                _ = try await call(resync ? ["sync", "--resync"] : ["sync"])
                 lastError = nil
             } catch {
                 lastError = error.localizedDescription
@@ -226,10 +244,13 @@ final class Engine: ObservableObject {
         do {
             let enc = JSONEncoder()
             enc.keyEncodingStrategy = .convertToSnakeCase
+            let before = config.projects
             let data = try await call(["config", "--set-json"], input: try enc.encode(new))
             config = try decoder.decode(TrackerConfig.self, from: data)
             lastError = nil
             refresh()
+            // Changed project names or links: send history again so past time lands on the right project.
+            if before != config.projects { syncNow(resync: true) }
             return true
         } catch {
             lastError = error.localizedDescription

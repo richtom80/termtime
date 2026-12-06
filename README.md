@@ -138,6 +138,12 @@ token, then it syncs about every 5 minutes (switch off under the same tab) and t
 "Synced 2 minutes ago", "Offline, will retry" or a warning if the token was revoked. The token is
 handed to the CLI on stdin, so it never appears in the process list.
 
+**Linking folders to website projects:** in Settings > Projects, each named project has a link button
+that lists the projects you're assigned to on the website (a green tick means linked, an orange
+triangle means the name isn't on the site, so that time uploads as unassigned). "Folders seen" has a
+"Link…" menu too. When you press Save after changing links, past time is sent again and moves to the
+linked project (`termtime sync --resync` does the same by hand; `termtime projects` lists the choices).
+
 What is uploaded: for each stretch of active time, its start, end and the website's project id
 (matched by project name, otherwise "unassigned"), plus a snapshot of non-path settings (idle
 minutes, rounding). Never folder paths, commands or tab names. Deploy notes: `web/DEPLOY.md`.

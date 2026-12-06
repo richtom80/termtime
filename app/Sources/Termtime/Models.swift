@@ -40,6 +40,20 @@ struct AccountStatus: Decodable, Equatable {
     static let disconnected = AccountStatus(connected: false, server: nil, lastSync: nil, lastStatus: nil, lastMessage: nil)
 }
 
+/// A project on the website that this account can record time on (`termtime projects`).
+struct SiteProject: Decodable, Identifiable, Hashable {
+    var id: Int
+    var name: String
+    var client: String?
+
+    var label: String { client.map { "\($0) · \(name)" } ?? name }
+}
+
+struct SiteProjects: Decodable {
+    var status: String
+    var projects: [SiteProject]
+}
+
 /// Mirrors ~/.termtime/config.ini, as `termtime config --json` reads and writes it.
 struct TrackerConfig: Codable, Equatable {
     var idleMinutes: Double = 5

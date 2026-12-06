@@ -124,6 +124,10 @@ private struct ProjectsTab: View {
     var body: some View {
         Form {
             Section("Named projects") {
+                if engine.account.connected {
+                    Text("Use the link button to pick a project from the website. After you press Save, past time is sent to it again.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if draft.projects.isEmpty {
                     Text("None yet. Add a folder to give it a project name, or group folders with a pattern like ~/Development/acme-*.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -135,6 +139,8 @@ private struct ProjectsTab: View {
                         Image(systemName: "arrow.right").foregroundStyle(.secondary)
                         TextField("Project name", text: $rule.name)
                             .frame(width: 150)
+                        linkMenu { rule.name = $0.name }
+                        linkBadge(for: rule.name)
                         Button(role: .destructive) {
                             draft.projects.removeAll { $0.id == rule.id }
                         } label: { Image(systemName: "minus.circle") }
@@ -182,6 +188,9 @@ private struct ProjectsTab: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if engine.account.connected {
+                            linkMenu(title: "Link…") { link(folder: tildePath(f.folder), to: $0.name) }
+                        }
                         Button("Rename…") {
                             let folder = tildePath(f.folder)
                             if !draft.projects.contains(where: { $0.folder == folder }) {
@@ -194,6 +203,50 @@ private struct ProjectsTab: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { engine.loadSiteProjects() }
+    }
+
+    /// Sets (or adds) the rule for a folder so its time goes to the given website project.
+    private func link(folder: String, to name: String) {
+        if let i = draft.projects.firstIndex(where: { $0.folder == folder }) {
+            draft.projects[i].name = name
+        } else {
+            draft.projects.append(ProjectRule(folder: folder, name: name))
+        }
+    }
+
+    /// A menu of the website's projects. Only shown once this Mac is connected to the web account.
+    @ViewBuilder
+    private func linkMenu(title: String? = nil, pick: @escaping (SiteProject) -> Void) -> some View {
+        if engine.account.connected {
+            Menu {
+                if engine.siteProjects.isEmpty {
+                    Text("No projects assigned to you on the website")
+                }
+                ForEach(engine.siteProjects) { p in
+                    Button(p.label) { pick(p) }
+                }
+            } label: {
+                if let title { Text(title) } else { Image(systemName: "link") }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Link to a project on the website")
+        }
+    }
+
+    /// Green when the name matches a website project, orange when it would upload as unassigned.
+    @ViewBuilder
+    private func linkBadge(for name: String) -> some View {
+        if engine.account.connected, !engine.siteProjects.isEmpty {
+            if let p = engine.siteProject(named: name) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    .help("Linked to \(p.label) on the website")
+            } else {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .help("No project with this name on the website. This time uploads as unassigned.")
+            }
+        }
     }
 
     private func chooseFolder() -> String? {
