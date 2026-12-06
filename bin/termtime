@@ -212,8 +212,37 @@ def active_spans(events, settings: Settings):
             yield e.t, secs, e.folder
 
 
-def tally(events, settings: Settings, start: int, end: int):
-    """Return {(date, project): seconds} and {folder: seconds} for the range."""
+def round_billable(real_seconds: int, block_minutes: int) -> int:
+    """Round a day's time up to whole blocks. Same rule as the website: nothing real bills nothing,
+    and a block of 0 (or less) means no rounding."""
+    if real_seconds <= 0:
+        return 0
+    if block_minutes <= 0:
+        return real_seconds
+    step = block_minutes * 60
+    return -(-real_seconds // step) * step
+
+
+def ledger_by_day(entries, first: date, last: date) -> dict:
+    """Seconds of manual time and adjustments per (work date, project), for dates first..last inclusive.
+    Reversals are stored as negations, so they simply net out."""
+    out: dict[tuple, int] = defaultdict(int)
+    for e in entries:
+        try:
+            d = date.fromisoformat(e["work_date"])
+        except (KeyError, ValueError):
+            continue
+        if first <= d <= last:
+            out[(d, e["project"])] += e["minutes"] * 60
+    return out
+
+
+def tally(events, settings: Settings, start: int, end: int, ledger=()):
+    """Return {(date, project): billable seconds} and {folder: seconds} for the range.
+
+    Recorded time plus manual time and adjustments (`ledger`) make a day's real time for a project;
+    that is never below zero, and is rounded up to the rounding block (unassigned is never rounded).
+    """
     mapper = Mapper(settings)
     by_day: dict[tuple, int] = defaultdict(int)
     by_folder: dict[str, int] = defaultdict(int)
@@ -229,10 +258,16 @@ def tally(events, settings: Settings, start: int, end: int):
                 by_day[(d, project)] += chunk
                 by_folder[folder] += chunk
             s += chunk
-    if settings.round_minutes > 0:
-        step = settings.round_minutes * 60
-        by_day = {k: -(-v // step) * step for k, v in by_day.items()}
-    return by_day, by_folder, mapper
+    if ledger and end > start:
+        for key, secs in ledger_by_day(ledger, datetime.fromtimestamp(start).date(),
+                                       datetime.fromtimestamp(end - 1).date()).items():
+            by_day[key] += secs
+    rounded = {}
+    for (d, project), v in by_day.items():
+        v = v if project == UNASSIGNED else round_billable(v, settings.round_minutes)
+        if v > 0:
+            rounded[(d, project)] = v
+    return rounded, by_folder, mapper
 
 
 def day_start(d: date) -> int:
@@ -458,7 +493,7 @@ def cmd_entries(args, settings):
 def cmd_report(args, settings):
     first, last = resolve_range(args)
     start, end = day_start(first), day_start(last + timedelta(days=1))
-    by_day, _, _ = tally(read_events(LOG_PATH, start, end), settings, start, end)
+    by_day, _, _ = tally(read_events(LOG_PATH, start, end), settings, start, end, ledger=read_ledger())
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
     projects = sorted({p for (_, p) in by_day}, key=lambda p: (p == UNASSIGNED, p.lower()))
     print(f"Timesheet {first.isoformat()} to {last.isoformat()}  (hours:minutes)\n")
@@ -488,7 +523,7 @@ def cmd_report(args, settings):
 def cmd_csv(args, settings):
     first, last = resolve_range(args)
     start, end = day_start(first), day_start(last + timedelta(days=1))
-    by_day, _, _ = tally(read_events(LOG_PATH, start, end), settings, start, end)
+    by_day, _, _ = tally(read_events(LOG_PATH, start, end), settings, start, end, ledger=read_ledger())
     out = open(args.output, "w", newline="") if args.output else sys.stdout
     w = csv.writer(out)
     w.writerow(["date", "project", "hours", "minutes"])
@@ -515,7 +550,7 @@ def cmd_status(args, settings):
     today = date.today()
     start, end = day_start(today), int(datetime.now().timestamp()) + 1
     events = read_events(LOG_PATH, start, end)
-    by_day, _, mapper = tally(events, settings, start, end)
+    by_day, _, mapper = tally(events, settings, start, end, ledger=read_ledger())
     here = mapper(os.getcwd())
     print(f"This folder counts toward: {here}")
     if not LOG_PATH.exists():
@@ -541,7 +576,7 @@ def cmd_summary(args, settings):
     week0, month0 = week_month_bounds(today)
     first = min(week0, month0)
     events = read_events(LOG_PATH, day_start(first), now + 1)
-    by_day, by_folder, mapper = tally(events, settings, day_start(first), now + 1)
+    by_day, by_folder, mapper = tally(events, settings, day_start(first), now + 1, ledger=read_ledger())
 
     def projects_since(d0):
         totals = defaultdict(int)

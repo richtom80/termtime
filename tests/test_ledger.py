@@ -188,5 +188,75 @@ class Commands(unittest.TestCase):
         self.assertEqual(len(tt.read_ledger()), 1)
 
 
+def at(h, m=0, d=1):
+    return int(datetime(2026, 12, d, h, m).timestamp())
+
+
+def ev(t, kind, folder="/w/acme"):
+    return tt.Event(t, "s1", kind, folder)
+
+
+class LocalTotals(unittest.TestCase):
+    def settings(self, **kw):
+        return tt.Settings(idle=300, auto="none", projects=(("/w/acme", "Acme"),), **kw)
+
+    def totals(self, events, entries, settings=None, day=1):
+        by_day, _, _ = tt.tally(events, settings or self.settings(), at(0, d=day), at(0, d=day + 1), ledger=entries)
+        return {(d.isoformat(), p): v for (d, p), v in by_day.items()}
+
+    def entries(self, *specs):
+        return [entry(kind=k, minutes=m, project=p, work_date=date(2026, 12, d)) for k, m, p, d in specs]
+
+    def test_round_billable_matches_shared_fixture(self):
+        cases = json.loads((HERE / "fixtures" / "billing_rounding.json").read_text())
+        self.assertTrue(cases)
+        for c in cases:
+            self.assertEqual(tt.round_billable(c["real_seconds"], c["block_minutes"]), c["billable_seconds"], c)
+
+    def test_tally_adds_ledger_before_rounding(self):
+        recorded = [ev(at(9), "prompt"), ev(at(9, 2), "exit")]  # 2 min
+        got = self.totals(recorded, self.entries(("manual", 10, "Acme", 1)), self.settings(round_minutes=30))
+        self.assertEqual(got, {("2026-12-01", "Acme"): 1800})
+
+    def test_rounds_up_by_each_block(self):
+        got = self.totals([], self.entries(("manual", 31, "Acme", 1)), self.settings(round_minutes=30))
+        self.assertEqual(got, {("2026-12-01", "Acme"): 3600})
+
+    def test_negative_adjustment_reduces_the_day(self):
+        got = self.totals([], self.entries(("manual", 60, "Acme", 1), ("adjustment", -20, "Acme", 1)))
+        self.assertEqual(got, {("2026-12-01", "Acme"): 2400})
+
+    def test_reversal_nets_out(self):
+        a = entry(minutes=30, work_date=date(2026, 12, 1))
+        r = tt.new_entry("reversal", "Acme", -30, date(2026, 12, 1), "oops", NOW, reverses=a["uuid"])
+        self.assertEqual(self.totals([], [a, r]), {})
+
+    def test_day_never_goes_below_zero_locally(self):
+        got = self.totals([], self.entries(("manual", 10, "Acme", 1), ("adjustment", -30, "Acme", 1)))
+        self.assertEqual(got, {})
+
+    def test_unassigned_is_not_rounded(self):
+        recorded = [ev(at(9), "prompt", "/w/other"), ev(at(9, 2), "exit", "/w/other")]
+        got = self.totals(recorded, [], self.settings(round_minutes=30))
+        self.assertEqual(got, {("2026-12-01", "(unassigned)"): 120})
+
+    def test_ledger_outside_range_is_ignored(self):
+        got = self.totals([], self.entries(("manual", 30, "Acme", 2)), day=1)
+        self.assertEqual(got, {})
+
+    def test_summary_includes_ledger_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            saved = (tt.LEDGER_PATH, tt.CONFIG_PATH, tt.DATA_DIR, tt.LOG_PATH)
+            tt.LEDGER_PATH, tt.CONFIG_PATH, tt.DATA_DIR, tt.LOG_PATH = (Path(d) / n for n in ("ledger.jsonl", "config.ini", "", "activity.log"))
+            try:
+                tt.append_entry(tt.LEDGER_PATH, tt.new_entry("manual", "Acme", 30, date.today(), "workshop", int(datetime.now().timestamp())))
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    tt.main(["summary"])
+            finally:
+                tt.LEDGER_PATH, tt.CONFIG_PATH, tt.DATA_DIR, tt.LOG_PATH = saved
+        self.assertEqual(json.loads(out.getvalue())["today"], [{"name": "Acme", "seconds": 1800}])
+
+
 if __name__ == "__main__":
     unittest.main()
