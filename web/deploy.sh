@@ -36,4 +36,4 @@ ssh "${HOST}" "set -e
   cd app
   php artisan migrate --force
   php artisan optimize
-  echo "deployed \$(date -u +%FT%TZ)"
+  echo deployed \$(date -u +%FT%TZ)"
