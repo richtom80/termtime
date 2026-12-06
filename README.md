@@ -34,7 +34,7 @@ A macOS menu bar app shows today's total and a per-project breakdown; a zsh hook
    rate and launch at login. It adds the shell hook to `~/.zshrc` on first launch, and can remove it again from Settings.
    (`extras/termtime.1m.sh` is a lighter SwiftBar alternative.)
 
-Everything stays on your Mac. It needs only zsh (the macOS default) and python3 (comes with the
+By default everything stays on your Mac (see [Web sync](#web-sync-optional) to change that). It needs only zsh (the macOS default) and python3 (comes with the
 Xcode command line tools: run `xcode-select --install` if `python3` asks for it).
 
 ## Install
@@ -119,3 +119,20 @@ commands you type are never recorded, and nothing is sent anywhere.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Web sync (optional)
+
+`web/` is a Laravel site (deployed at `termtime.itdesk.io`) where people log in, share clients and
+projects, and see reports by role (individual, project, accounting, admin). Sync is off until you
+connect a Mac:
+
+```bash
+# On the website: Devices > Add device, then paste the command it shows once:
+termtime login --server https://termtime.itdesk.io --token 1|abc...
+termtime sync          # upload new time; safe to run any time or from cron; offline is fine
+termtime logout        # forget the account on this Mac
+```
+
+What is uploaded: for each stretch of active time, its start, end and the website's project id
+(matched by project name, otherwise "unassigned"), plus a snapshot of non-path settings (idle
+minutes, rounding). Never folder paths, commands or tab names. Deploy notes: `web/DEPLOY.md`.

@@ -13,6 +13,9 @@ Usage:
   termtime folders [range]           every folder seen and the project it maps to
   termtime config                    print the config path, creating a starter one
   termtime summary                   today/week/month as JSON, for the menu bar app
+  termtime login --server URL --token T   connect this Mac to a Termtime web account
+  termtime sync                      upload new time to the web account (safe to run any time)
+  termtime logout                    forget the web account on this Mac
 
 Range options: --today, --yesterday, --week (default), --last-week, --month,
 --last-month, or --from YYYY-MM-DD [--to YYYY-MM-DD].
@@ -24,12 +27,16 @@ import argparse
 import configparser
 import csv
 import fnmatch
+import hashlib
 import json
 import os
 import sys
+import urllib.error
+import urllib.request
+from urllib.parse import urlparse
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 HOME = Path.home()
@@ -436,6 +443,226 @@ def cmd_config(args, settings):
         print(CONFIG_PATH)
 
 
+# --- web sync -----------------------------------------------------------------------------------
+# Uploads finished time segments to a Termtime web account. Only start, end and the server's
+# project id leave the Mac: never folders, commands or tab names.
+
+SERVER_FILE = "server.json"
+SYNC_STATE_FILE = "sync.json"
+BATCH_SIZE = 500
+MAX_SEGMENT_SECONDS = 6 * 3600  # well under the server's 24h limit
+
+
+class AuthError(Exception):
+    """The server refused the token."""
+
+
+class Offline(Exception):
+    """The server could not be reached, or had a temporary problem. Try again later."""
+
+
+def iso_utc(t: int) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def build_segments(events, settings: Settings, project_ids: dict) -> list:
+    """Merge contiguous active spans of one project into segments for upload.
+
+    `project_ids` maps a local project name to the server's project id; any name not in it
+    uploads as unassigned (project_id None).
+    """
+    mapper = Mapper(settings)
+    out = []  # [start, end, project_id]
+    for t, secs, folder in active_spans(events, settings):
+        name = mapper(folder)
+        if settings.hide_unassigned and name == UNASSIGNED:
+            continue
+        pid = project_ids.get(name)
+        if out and out[-1][1] == t and out[-1][2] == pid and t + secs - out[-1][0] <= MAX_SEGMENT_SECONDS:
+            out[-1][1] = t + secs
+        else:
+            out.append([t, t + secs, pid])
+    return [
+        {
+            "uuid": hashlib.sha1(f"{a}|{b}|{pid}".encode()).hexdigest(),
+            "project_id": pid,
+            "started_at": iso_utc(a),
+            "ended_at": iso_utc(b),
+        }
+        for a, b, pid in out
+    ]
+
+
+def settings_snapshot(s: Settings) -> dict:
+    """Non-sensitive settings shown on the website. Deliberately omits folders and project mappings."""
+    return {
+        "idle_minutes": s.idle // 60,
+        "long_command_minutes": s.long_cmd // 60,
+        "round_minutes": s.round_minutes,
+        "auto_project": s.auto,
+        "hide_unassigned": s.hide_unassigned,
+        "client": "termtime-cli",
+    }
+
+
+class ServerClient:
+    def __init__(self, base: str, token: str, timeout: int = 20):
+        u = urlparse(base)
+        local = u.hostname in ("localhost", "127.0.0.1", "::1")
+        if u.scheme != "https" and not (u.scheme == "http" and local):
+            raise ValueError("The server address must start with https://")
+        self.base = base.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+
+    def _request(self, method: str, path: str, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(
+            f"{self.base}/api/v1{path}", data=data, method=method,
+            headers={"Authorization": f"Bearer {self.token}", "Accept": "application/json",
+                     "Content-Type": "application/json", "User-Agent": "termtime-cli"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read()
+                return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise AuthError(f"The server rejected this token (HTTP {e.code}).") from e
+            raise Offline(f"Server problem (HTTP {e.code}).") from e
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+            raise Offline(f"Could not reach {self.base}: {e}") from e
+
+    def projects(self) -> list:
+        return self._request("GET", "/projects")
+
+    def post_segments(self, segments: list) -> list:
+        return self._request("POST", "/segments", {"segments": segments})["results"]
+
+    def put_settings(self, snapshot: dict) -> None:
+        self._request("PUT", "/device/settings", {"settings": snapshot})
+
+
+def save_credentials(server: str, token: str, directory: Path = DATA_DIR) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, 0o700)
+    path = directory / SERVER_FILE
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump({"server": server.rstrip("/"), "token": token}, fh)
+    os.chmod(path, 0o600)
+
+
+def load_credentials(directory: Path = DATA_DIR):
+    try:
+        d = json.loads((directory / SERVER_FILE).read_text())
+        return d["server"], d["token"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def clear_credentials(directory: Path = DATA_DIR) -> None:
+    for name in (SERVER_FILE, SYNC_STATE_FILE):
+        try:
+            (directory / name).unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _read_state(path: Path) -> int:
+    try:
+        return int(json.loads(path.read_text()).get("uploaded_through", 0))
+    except (OSError, ValueError):
+        return 0
+
+
+def _write_state(path: Path, uploaded_through: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"uploaded_through": uploaded_through}))
+    os.replace(tmp, path)
+
+
+def run_sync(events, settings: Settings, client, state_path: Path) -> dict:
+    """Upload segments newer than the last successful sync. Never raises for network/auth problems.
+
+    Returns {"status": "ok"|"offline"|"auth", "uploaded": n, "rejected": n, "message": str}.
+    Progress only advances over batches the server answered, so offline runs lose nothing.
+    """
+    result = {"status": "ok", "uploaded": 0, "rejected": 0, "message": ""}
+    try:
+        server_projects = client.projects()
+        names = {}
+        for p in server_projects:
+            names.setdefault(p["name"].strip().lower(), []).append(p["id"])
+        local_names = {Mapper(settings)(e.folder) for e in events}
+        ids = {n: names[n.strip().lower()][0] for n in local_names
+               if len(names.get(n.strip().lower(), [])) == 1}  # ambiguous names stay unassigned
+
+        through = _read_state(state_path)
+        pending = [sg for sg in build_segments(events, settings, ids) if _end_ts(sg) > through]
+        for i in range(0, len(pending), BATCH_SIZE):
+            batch = pending[i:i + BATCH_SIZE]
+            for item in client.post_segments(batch):
+                if item["status"] == "rejected":
+                    result["rejected"] += 1
+                else:
+                    result["uploaded"] += item["status"] == "accepted"
+            through = max(_end_ts(sg) for sg in batch)
+            _write_state(state_path, through)
+        client.put_settings(settings_snapshot(settings))
+    except AuthError as e:
+        return {**result, "status": "auth", "message": str(e)}
+    except Offline as e:
+        return {**result, "status": "offline", "message": str(e)}
+    return result
+
+
+def _end_ts(segment: dict) -> int:
+    return int(datetime.strptime(segment["ended_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
+
+
+def cmd_login(args, settings) -> int:
+    try:
+        client = ServerClient(args.server, args.token)
+        client.projects()  # proves the address and token work before saving anything
+    except ValueError as e:
+        print(f"termtime: {e}", file=sys.stderr)
+        return 2
+    except AuthError as e:
+        print(f"termtime: {e}", file=sys.stderr)
+        return 2
+    except Offline as e:
+        print(f"termtime: {e}", file=sys.stderr)
+        return 1
+    save_credentials(args.server, args.token)
+    print(f"Connected to {args.server}. Run `termtime sync` to upload your time.")
+    return 0
+
+
+def cmd_sync(args, settings) -> int:
+    creds = load_credentials()
+    if not creds:
+        print("termtime: not connected. Run `termtime login --server URL --token TOKEN` first.", file=sys.stderr)
+        return 2
+    client = ServerClient(*creds)
+    r = run_sync(read_events(), settings, client, DATA_DIR / SYNC_STATE_FILE)
+    if r["status"] == "auth":
+        print(f"termtime: {r['message']} Run `termtime login` again.", file=sys.stderr)
+        return 2
+    if r["status"] == "offline":
+        print(f"termtime: offline, will retry next time. ({r['message']})")
+        return 0
+    print(f"Synced: {r['uploaded']} uploaded" + (f", {r['rejected']} rejected" if r["rejected"] else "") + ".")
+    return 0
+
+
+def cmd_logout(args, settings) -> int:
+    clear_credentials()
+    print("Disconnected. Your local data is untouched.")
+    return 0
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="termtime", description="Timesheets from Terminal activity.")
     sub = ap.add_subparsers(dest="cmd")
@@ -460,6 +687,11 @@ def build_parser():
     p = sub.add_parser("config", help="create or locate the config file")
     p.add_argument("--json", action="store_true", help="print the settings as JSON")
     p.add_argument("--set-json", action="store_true", help="replace the settings with JSON read from stdin")
+    p = sub.add_parser("login", help="connect this Mac to a Termtime web account")
+    p.add_argument("--server", required=True, metavar="URL")
+    p.add_argument("--token", required=True)
+    sub.add_parser("sync", help="upload new time to the web account")
+    sub.add_parser("logout", help="forget the web account on this Mac")
     return ap
 
 
@@ -473,9 +705,14 @@ def main(argv=None):
         "status": cmd_status,
         "summary": cmd_summary,
         "config": cmd_config,
+        "login": cmd_login,
+        "sync": cmd_sync,
+        "logout": cmd_logout,
         None: cmd_status,
     }[args.cmd]
-    handler(args, settings)
+    code = handler(args, settings)
+    if isinstance(code, int) and code:
+        sys.exit(code)
 
 
 if __name__ == "__main__":
