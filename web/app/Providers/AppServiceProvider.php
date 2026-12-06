@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -24,6 +25,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        if (config('termtime.force_https')) {
+            URL::forceScheme('https');
+        }
+
         RateLimiter::for('device-api', fn ($request) => Limit::perMinute(config('termtime.api_rate_limit'))
             ->by($request->user()?->getKey() ?? $request->ip()));
 
