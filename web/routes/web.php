@@ -3,8 +3,12 @@
 use App\Http\Controllers\DeviceController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReportController;
+use App\Http\Controllers\SetupController;
 use App\Http\Controllers\Admin;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/setup', [SetupController::class, 'create'])->name('setup.create');
+Route::post('/setup', [SetupController::class, 'store'])->name('setup.store')->middleware('throttle:10,1');
 
 Route::redirect('/', '/reports');
 Route::redirect('/dashboard', '/reports')->name('dashboard');

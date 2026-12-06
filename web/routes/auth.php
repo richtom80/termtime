@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware('guest')->group(function () {
     Route::get('login', [AuthenticatedSessionController::class, 'create'])
+        ->middleware(\App\Http\Middleware\RedirectToSetup::class)
         ->name('login');
 
     Route::post('login', [AuthenticatedSessionController::class, 'store']);

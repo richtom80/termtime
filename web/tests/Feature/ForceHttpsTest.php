@@ -2,10 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ForceHttpsTest extends TestCase
 {
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        User::factory()->create();
+    }
+
     public function test_plain_http_is_redirected_to_https_when_enabled(): void
     {
         config(['termtime.force_https' => true]);
