@@ -4,6 +4,7 @@ use App\Http\Controllers\DeviceController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\SetupController;
+use App\Http\Controllers\TimeEntryController;
 use App\Http\Controllers\Admin;
 use Illuminate\Support\Facades\Route;
 
@@ -16,6 +17,12 @@ Route::redirect('/dashboard', '/reports')->name('dashboard');
 Route::middleware('auth')->group(function () {
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
     Route::get('/reports.csv', [ReportController::class, 'csv'])->name('reports.csv');
+});
+
+Route::middleware('auth')->group(function () {
+    Route::get('/entries', [TimeEntryController::class, 'index'])->name('entries.index');
+    Route::post('/entries', [TimeEntryController::class, 'store'])->name('entries.store');
+    Route::post('/entries/{uuid}/undo', [TimeEntryController::class, 'undo'])->name('entries.undo');
 });
 
 Route::middleware('auth')->group(function () {
