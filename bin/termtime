@@ -18,6 +18,9 @@ Usage:
   termtime projects                  website projects you can link folders to, as JSON
   termtime logout                    forget the web account on this Mac
   termtime account                   web account status as JSON, for the menu bar app
+  termtime add PROJECT 1h30m --note TEXT [--date D]     add time Termtime did not record
+  termtime adjust PROJECT -45m --note TEXT [--date D]   correct a project's day (+/-)
+  termtime entries [range] [--undo ID --note TEXT]      list or undo manual time and adjustments
 
 Range options: --today, --yesterday, --week (default), --last-week, --month,
 --last-month, or --from YYYY-MM-DD [--to YYYY-MM-DD].
@@ -32,8 +35,10 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import sys
 import time
+import uuid
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
@@ -47,6 +52,8 @@ DATA_DIR = Path(os.environ.get("TERMTIME_DIR", HOME / ".termtime"))
 LOG_PATH = Path(os.environ.get("TERMTIME_LOG", DATA_DIR / "activity.log"))
 CONFIG_PATH = Path(os.environ.get("TERMTIME_CONFIG", DATA_DIR / "config.ini"))
 UNASSIGNED = "(unassigned)"
+LEDGER_PATH = Path(os.environ.get("TERMTIME_LEDGER", DATA_DIR / "ledger.jsonl"))
+LEDGER_SENT_FILE = "ledger-sent.json"
 
 STARTER_CONFIG = """\
 # termtime settings. Lines starting with # are comments.
@@ -282,6 +289,170 @@ def log_ping(folder: str, path: Path = LOG_PATH, now: int | None = None) -> bool
 
 def cmd_ping(args, settings):
     log_ping(os.path.abspath(os.path.expanduser(args.folder)) if args.folder else os.getcwd())
+
+
+# ---- Manual time and adjustments: an append-only local ledger, uploaded by `termtime sync` ----
+
+MAX_NOTE = 500
+_DURATION = re.compile(r"^([+-]?)(?:(\d+)h(\d+)?m?|(\d+)m?)$")
+
+
+def parse_duration(text: str) -> int:
+    """'90', '45m', '2h', '1h30m' with an optional leading + or - -> signed minutes. Zero or junk is an error."""
+    m = _DURATION.match(text.strip().lower())
+    if not m:
+        raise ValueError(f'Could not read "{text}" as a duration. Use something like 90, 45m, 2h or 1h30m.')
+    minutes = int(m.group(4)) if m.group(4) is not None else int(m.group(2)) * 60 + int(m.group(3) or 0)
+    if minutes == 0:
+        raise ValueError("A duration cannot be zero.")
+    return -minutes if m.group(1) == "-" else minutes
+
+
+def new_entry(kind: str, project: str, minutes: int, work_date: date, note: str, now: int,
+              reverses: str | None = None) -> dict:
+    """Validate and build one ledger entry (the same rules the website enforces)."""
+    note = (note or "").strip()
+    if not note:
+        raise ValueError("A note is required: say why this time is being added or changed.")
+    if len(note) > MAX_NOTE:
+        raise ValueError(f"The note is too long (limit {MAX_NOTE} characters).")
+    if kind not in ("manual", "adjustment", "reversal"):
+        raise ValueError(f"Unknown entry kind {kind!r}.")
+    if minutes == 0:
+        raise ValueError("The time cannot be zero.")
+    if kind == "manual" and minutes < 0:
+        raise ValueError("Added time must be positive. Use `termtime adjust` to remove time.")
+    if kind != "reversal" and not project.strip():
+        raise ValueError("A project is required.")
+    if work_date > date.fromtimestamp(now):
+        raise ValueError("The date cannot be in the future.")
+    return {
+        "uuid": uuid.uuid4().hex,
+        "kind": kind,
+        "project": project.strip(),
+        "work_date": work_date.isoformat(),
+        "minutes": minutes,
+        "note": note,
+        "reverses_uuid": reverses,
+        "created_at": iso_utc(now),
+    }
+
+
+def append_entry(path: Path, entry: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+
+
+def read_ledger(path: Path | None = None) -> list:
+    """Every entry in file order. Malformed lines are skipped."""
+    path = path or LEDGER_PATH
+    out = []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("uuid") and isinstance(e.get("minutes"), int):
+            out.append(e)
+    return out
+
+
+def undo_entry(path: Path, uuid_prefix: str, note: str, now: int) -> dict:
+    """Append a reversal of the entry whose id starts with uuid_prefix; returns it."""
+    entries = read_ledger(path)
+    matches = [e for e in entries if uuid_prefix and e["uuid"].startswith(uuid_prefix)]
+    if not matches:
+        raise ValueError(f"No entry starts with {uuid_prefix!r}. See `termtime entries`.")
+    if len(matches) > 1:
+        raise ValueError(f"{uuid_prefix!r} matches more than one entry; use more of the id.")
+    original = matches[0]
+    if original["kind"] == "reversal":
+        raise ValueError("That is already an undo. Add a new entry instead.")
+    if any(e.get("reverses_uuid") == original["uuid"] for e in entries):
+        raise ValueError("That entry has already been undone.")
+    reversal = new_entry("reversal", original["project"], -original["minutes"],
+                         date.fromisoformat(original["work_date"]), note, now, reverses=original["uuid"])
+    append_entry(path, reversal)
+    return reversal
+
+
+def read_sent(directory: Path | None = None) -> dict:
+    """{uuid: 'accepted' | 'duplicate' | 'rejected: reason'} for entries the server has answered."""
+    try:
+        data = json.loads(((directory or DATA_DIR) / LEDGER_SENT_FILE).read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def entry_status(entry: dict, sent: dict) -> str:
+    state = sent.get(entry["uuid"])
+    if state is None:
+        return "pending"
+    return "synced" if state in ("accepted", "duplicate") else state
+
+
+def _hm_signed(minutes: int) -> str:
+    return ("-" if minutes < 0 else "+") + f"{abs(minutes) // 60}:{abs(minutes) % 60:02d}"
+
+
+def _record(kind: str, args) -> int:
+    now = int(time.time())
+    try:
+        minutes = parse_duration(args.duration)
+        when = date.fromisoformat(args.date) if args.date else date.fromtimestamp(now)
+        e = new_entry(kind, args.project, minutes, when, args.note, now)
+    except ValueError as err:
+        print(f"termtime: {err}", file=sys.stderr)
+        return 2
+    append_entry(LEDGER_PATH, e)
+    verb = "Added" if kind == "manual" else "Adjusted"
+    print(f"{verb} {_hm_signed(minutes)} on {e['project']} for {e['work_date']} (id {e['uuid'][:8]}). "
+          "It uploads on the next `termtime sync`.")
+    return 0
+
+
+def cmd_add(args, settings):
+    return _record("manual", args)
+
+
+def cmd_adjust(args, settings):
+    return _record("adjustment", args)
+
+
+def cmd_entries(args, settings):
+    now = int(time.time())
+    if args.undo:
+        try:
+            r = undo_entry(LEDGER_PATH, args.undo, args.note or "", now)
+        except ValueError as err:
+            print(f"termtime: {err}", file=sys.stderr)
+            return 2
+        print(f"Undone: added {_hm_signed(r['minutes'])} on {r['project']} for {r['work_date']} (id {r['uuid'][:8]}).")
+        return 0
+    first, last = resolve_range(args)
+    sent = read_sent()
+    all_entries = read_ledger()
+    reversed_ids = {e["reverses_uuid"] for e in all_entries if e.get("reverses_uuid")}
+    shown = [e for e in all_entries if first.isoformat() <= e["work_date"] <= last.isoformat()]
+    rows = [{**e, "short_id": e["uuid"][:8], "status": entry_status(e, sent), "reversed": e["uuid"] in reversed_ids}
+            for e in shown]
+    if args.json:
+        print(json.dumps(rows))
+        return 0
+    if not rows:
+        print("No manual time or adjustments in this range.")
+        return 0
+    for r in rows:
+        mark = " (undone)" if r["reversed"] else ""
+        print(f"{r['short_id']}  {r['work_date']}  {r['project']:<20} {_hm_signed(r['minutes']):>7}  "
+              f"{r['kind']:<10} {r['status']:<10} {r['note']}{mark}")
+    return 0
 
 
 def cmd_report(args, settings):
@@ -760,6 +931,7 @@ def cmd_account(args, settings) -> int:
 
 def build_parser():
     ap = argparse.ArgumentParser(prog="termtime", description="Timesheets from Terminal activity.")
+    ap._negative_number_matcher = re.compile(r"^-\d[\dhm]*$")
     sub = ap.add_subparsers(dest="cmd")
 
     def add_range(p):
@@ -778,6 +950,20 @@ def build_parser():
     p = sub.add_parser("folders", help="folders seen and their projects")
     add_range(p)
     sub.add_parser("status", help="today so far")
+    for name, helptext in (("add", "add time you worked that Termtime did not record"),
+                           ("adjust", "add or remove time on a project's day (e.g. -45m); needs a note")):
+        p = sub.add_parser(name, help=helptext)
+        p.add_argument("project", help="project name, as on the website")
+        p.add_argument("duration", help="e.g. 90, 45m, 2h, 1h30m" + (", -20m" if name == "adjust" else ""))
+        p.add_argument("--note", required=True, help="why (kept in the audit trail)")
+        p.add_argument("--date", metavar="YYYY-MM-DD", help="the day it applies to (default: today)")
+        # argparse reads "-45m" as an option; let durations that start with "-" be positional.
+        p._negative_number_matcher = re.compile(r"^-\d[\dhm]*$")
+    p = sub.add_parser("entries", help="list manual time and adjustments, or undo one")
+    add_range(p)
+    p.add_argument("--json", action="store_true", help="print as JSON (used by Termtime.app)")
+    p.add_argument("--undo", metavar="ID", help="undo an entry by adding a reversing one (needs --note)")
+    p.add_argument("--note", help="why, for --undo")
     p = sub.add_parser("ping", help="record agent activity in a folder (for AI agent hooks)")
     p.add_argument("--folder", help="folder to credit (default: the current folder)")
     sub.add_parser("summary", help="today, week and month as JSON (used by Termtime.app)")
@@ -807,6 +993,9 @@ def main(argv=None):
         "folders": cmd_folders,
         "status": cmd_status,
         "ping": cmd_ping,
+        "add": cmd_add,
+        "adjust": cmd_adjust,
+        "entries": cmd_entries,
         "summary": cmd_summary,
         "config": cmd_config,
         "login": cmd_login,
