@@ -149,5 +149,25 @@ class LogParsing(unittest.TestCase):
             self.assertEqual([(e.t, e.folder) for e in events], [(10, "/a b/c\td"), (20, "/b")])
 
 
+class AgentPing(unittest.TestCase):
+    def test_ping_logs_an_agent_event_and_throttles(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "a.log"
+            self.assertTrue(tt.log_ping("/w/acme", log, now=1000))
+            self.assertFalse(tt.log_ping("/w/acme", log, now=1010))  # within the throttle window
+            self.assertTrue(tt.log_ping("/w/beta", log, now=1010))   # different folder is never throttled
+            self.assertTrue(tt.log_ping("/w/acme", log, now=1040))
+            events = tt.read_events(log)
+            self.assertEqual([(e.t, e.kind, e.folder) for e in events],
+                             [(1000, "agent", "/w/acme"), (1010, "agent", "/w/beta"), (1040, "agent", "/w/acme")])
+
+    def test_agent_pings_keep_a_long_running_command_counting(self):
+        s = tt.Settings(idle=300, auto="none", projects=(("/w/acme", "Acme"),))
+        e = [ev(ts(9), "cmd", "/w/acme")] + [ev(ts(9, m), "agent", "/w/acme", "agent") for m in range(2, 40, 2)] \
+            + [ev(ts(9, 40), "prompt", "/w/acme")]
+        by_day, _, _ = tt.tally(e, s, ts(0), ts(0, d=date(2026, 12, 8)))
+        self.assertEqual(sum(by_day.values()), 40 * 60)
+
+
 if __name__ == "__main__":
     unittest.main()

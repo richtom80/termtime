@@ -33,6 +33,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
@@ -256,6 +257,31 @@ def resolve_range(args, today: date | None = None):
 def fmt(secs: int) -> str:
     m = int(round(secs / 60))
     return f"{m // 60}:{m % 60:02d}" if m else "-"
+
+
+PING_THROTTLE = 30  # seconds between agent events for the same folder
+
+
+def log_ping(folder: str, path: Path = LOG_PATH, now: int | None = None) -> bool:
+    """Append an "agent" event (the same format the zsh hook writes). Returns False if throttled."""
+    now = int(time.time()) if now is None else now
+    folder = folder.replace("\t", " ").replace("\n", " ")
+    stamp = path.with_name(path.name + ".ping")
+    try:
+        last_t, _, last_folder = stamp.read_text().partition("\t")
+        if last_folder == folder and now - int(last_t) < PING_THROTTLE:
+            return False
+    except (OSError, ValueError):
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(f"{now}\tagent\tagent\t{folder}\n")
+    stamp.write_text(f"{now}\t{folder}")
+    return True
+
+
+def cmd_ping(args, settings):
+    log_ping(os.path.abspath(os.path.expanduser(args.folder)) if args.folder else os.getcwd())
 
 
 def cmd_report(args, settings):
@@ -752,6 +778,8 @@ def build_parser():
     p = sub.add_parser("folders", help="folders seen and their projects")
     add_range(p)
     sub.add_parser("status", help="today so far")
+    p = sub.add_parser("ping", help="record agent activity in a folder (for AI agent hooks)")
+    p.add_argument("--folder", help="folder to credit (default: the current folder)")
     sub.add_parser("summary", help="today, week and month as JSON (used by Termtime.app)")
     p = sub.add_parser("config", help="create or locate the config file")
     p.add_argument("--json", action="store_true", help="print the settings as JSON")
@@ -778,6 +806,7 @@ def main(argv=None):
         "csv": cmd_csv,
         "folders": cmd_folders,
         "status": cmd_status,
+        "ping": cmd_ping,
         "summary": cmd_summary,
         "config": cmd_config,
         "login": cmd_login,
