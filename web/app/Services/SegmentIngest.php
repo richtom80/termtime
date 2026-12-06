@@ -13,7 +13,8 @@ use Illuminate\Support\Str;
  *
  * Invariant: for one user, at any instant at most one stored segment covers it, so a user's counted
  * time never exceeds wall-clock time. Where two devices overlap, the segment with the later original
- * start wins (ties: higher device id), regardless of upload order.
+ * start wins (ties: higher device id), regardless of upload order. Within one device, the newest
+ * upload wins over that device's own older rows for the same span.
  */
 class SegmentIngest
 {
@@ -68,15 +69,13 @@ class SegmentIngest
             ->where('ended_at', '>', Carbon::createFromTimestampUTC($start))
             ->lockForUpdate()->get();
 
-        if ($existing->contains('device_id', $device->id)) {
-            return $fail('overlap');
-        }
-
         $pieces = [[$start, $end]];
         foreach ($existing as $other) {
             $otherStart = $other->started_at->getTimestamp();
             $otherEnd = $other->ended_at->getTimestamp();
-            $incomingWins = $this->incomingWins($start, $device->id, $other);
+            // A device is authoritative about its own timeline: a newer upload replaces its older
+            // time for the same span (this is how re-linking a folder to a project fixes past time).
+            $incomingWins = $other->device_id === $device->id || $this->incomingWins($start, $device->id, $other);
 
             if ($incomingWins) {
                 $this->carve($other, $start, $end);

@@ -260,15 +260,57 @@ class ApiTest extends TestCase
         $this->assertSame(["{$b->id}|10:00-10:30"], $this->spans($user));
     }
 
-    public function test_overlap_on_the_same_device_is_rejected(): void
+    public function test_a_devices_newer_upload_replaces_its_own_older_time_for_the_same_span(): void
+    {
+        $user = User::factory()->create();
+        [$a, $ta] = $this->deviceWithToken($user);
+        $project = Project::factory()->create();
+        $project->users()->attach($user->id);
+        $this->upload($ta, [$this->seg('old', '10:00', '10:30')]); // first uploaded as unassigned
+
+        $this->upload($ta, [$this->seg('new', '10:00', '10:30', $project->id)])
+            ->assertJsonPath('results.0.status', 'accepted');
+
+        $this->assertSame(["{$a->id}|10:00-10:30"], $this->spans($user));
+        $this->assertSame($project->id, $user->segments()->firstOrFail()->project_id);
+    }
+
+    public function test_a_replacement_inside_an_older_segment_splits_it_and_keeps_the_rest(): void
+    {
+        $user = User::factory()->create();
+        [$a, $ta] = $this->deviceWithToken($user);
+        $project = Project::factory()->create();
+        $project->users()->attach($user->id);
+        $this->upload($ta, [$this->seg('old', '10:00', '10:30')]);
+
+        $this->upload($ta, [$this->seg('new', '10:10', '10:20', $project->id)]);
+
+        $rows = $user->segments()->orderBy('started_at')->get();
+        $this->assertSame([null, $project->id, null], $rows->pluck('project_id')->all());
+        $this->assertSame(["{$a->id}|10:00-10:10", "{$a->id}|10:10-10:20", "{$a->id}|10:20-10:30"], $this->spans($user));
+    }
+
+    public function test_replacing_own_time_never_exceeds_wall_clock_time(): void
     {
         $user = User::factory()->create();
         [, $ta] = $this->deviceWithToken($user);
         $this->upload($ta, [$this->seg('s1', '10:00', '10:30')]);
+        $this->upload($ta, [$this->seg('s2', '10:20', '10:50')]);
 
-        $this->upload($ta, [$this->seg('s2', '10:20', '10:40')])
-            ->assertJsonPath('results.0.status', 'rejected')->assertJsonPath('results.0.reason', 'overlap');
-        $this->assertSame(1, $user->segments()->count());
+        $this->assertSame(50 * 60, $user->segments()->get()->sum(fn ($s) => $s->ended_at->getTimestamp() - $s->started_at->getTimestamp()));
+    }
+
+    public function test_replacing_own_time_does_not_touch_another_devices_segments(): void
+    {
+        $user = User::factory()->create();
+        [$a, $ta] = $this->deviceWithToken($user);
+        [$b, $tb] = $this->deviceWithToken($user);
+        $this->upload($tb, [$this->seg('b1', '09:00', '09:30')]);
+        $this->upload($ta, [$this->seg('a1', '10:00', '10:30')]);
+
+        $this->upload($ta, [$this->seg('a2', '10:00', '10:30')])->assertJsonPath('results.0.status', 'accepted');
+
+        $this->assertSame(["{$b->id}|09:00-09:30", "{$a->id}|10:00-10:30"], $this->spans($user));
     }
 
     public function test_other_users_segments_never_interact(): void
