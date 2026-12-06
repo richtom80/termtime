@@ -6,3 +6,4 @@ __pycache__/
 
 # built front-end assets are committed (no Node on the server)
 !web/public/build/
+docs/superpowers/
