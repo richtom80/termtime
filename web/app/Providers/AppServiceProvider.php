@@ -4,7 +4,9 @@ namespace App\Providers;
 
 use App\Enums\Role;
 use App\Models\User;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -22,6 +24,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        RateLimiter::for('device-api', fn ($request) => Limit::perMinute(config('termtime.api_rate_limit'))
+            ->by($request->user()?->getKey() ?? $request->ip()));
+
         $is = fn (User $u, Role ...$roles) => in_array($u->role, $roles, true);
 
         Gate::define('admin', fn (User $u) => $is($u, Role::Admin));
