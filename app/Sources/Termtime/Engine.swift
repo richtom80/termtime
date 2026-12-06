@@ -13,6 +13,7 @@ final class Engine: ObservableObject {
     @Published var account = AccountStatus.disconnected
     @Published var syncing = false
     @Published var siteProjects: [SiteProject] = []
+    @Published var entries: [LedgerEntry] = []
 
     @Published var menuBarStyle: MenuBarStyle {
         didSet { UserDefaults.standard.set(menuBarStyle.rawValue, forKey: "menuBarStyle") }
@@ -226,6 +227,55 @@ final class Engine: ObservableObject {
         default:
             return ("Not synced yet", true)
         }
+    }
+
+    // MARK: Manual time and adjustments
+
+    func loadEntries() {
+        Task {
+            do {
+                let data = try await call(["entries", "--from", "2020-01-01", "--json"])
+                entries = try decoder.decode([LedgerEntry].self, from: data).reversed()
+            } catch {
+                lastError = error.localizedDescription
+            }
+        }
+    }
+
+    /// Adds time (`adjust` false) or adjusts a day up or down (`adjust` true). The note is required.
+    func addEntry(adjust: Bool, project: String, date: Date, duration: String, note: String) async -> Bool {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        do {
+            _ = try await call([adjust ? "adjust" : "add", project, duration.trimmingCharacters(in: .whitespaces),
+                                "--note", note, "--date", f.string(from: date)])
+            lastError = nil
+            afterEntryChange()
+            return true
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
+    }
+
+    func undoEntry(_ entry: LedgerEntry, note: String) async -> Bool {
+        do {
+            _ = try await call(["entries", "--undo", entry.shortId, "--note", note])
+            lastError = nil
+            afterEntryChange()
+            return true
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
+    }
+
+    private func afterEntryChange() {
+        loadEntries()
+        refresh()
+        syncNow()
     }
 
     func loadConfig() {

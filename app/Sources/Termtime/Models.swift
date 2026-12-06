@@ -54,6 +54,25 @@ struct SiteProjects: Decodable {
     var projects: [SiteProject]
 }
 
+/// One manual-time entry, adjustment or reversal (`termtime entries --json`). The ledger is append-only.
+struct LedgerEntry: Decodable, Identifiable, Equatable {
+    var uuid: String
+    var shortId: String
+    var kind: String          // manual | adjustment | reversal
+    var project: String
+    var workDate: String      // yyyy-MM-dd
+    var minutes: Int          // signed
+    var note: String
+    var status: String        // pending | synced | rejected: <reason>
+    var reversed: Bool
+
+    var id: String { uuid }
+    var canUndo: Bool { kind != "reversal" && !reversed }
+    var timeText: String {
+        "\(minutes < 0 ? "-" : "+")\(abs(minutes) / 60):" + String(format: "%02d", abs(minutes) % 60)
+    }
+}
+
 /// Mirrors ~/.termtime/config.ini, as `termtime config --json` reads and writes it.
 struct TrackerConfig: Codable, Equatable {
     var idleMinutes: Double = 5

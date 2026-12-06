@@ -16,6 +16,8 @@ struct SettingsView: View {
                     .tabItem { Label("General", systemImage: "gearshape") }
                 ProjectsTab(draft: $draft)
                     .tabItem { Label("Projects", systemImage: "folder") }
+                EntriesTab()
+                    .tabItem { Label("Entries", systemImage: "plus.forwardslash.minus") }
                 AccountTab()
                     .tabItem { Label("Web account", systemImage: "icloud") }
                 TrackingTab()
@@ -272,7 +274,7 @@ private struct AccountTab: View {
         Form {
             if engine.account.connected { connectedSection } else { connectSection }
             Section("What is shared") {
-                Text("Only the start, end and project of each stretch of active time, plus your idle and rounding settings. Folder paths, commands and tab names never leave this Mac.")
+                Text("Only the start, end and project of each stretch of active time, plus your idle and rounding settings, and any manual time or adjustments you add (with their notes). Folder paths, commands and tab names never leave this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
