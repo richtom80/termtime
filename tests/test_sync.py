@@ -7,7 +7,10 @@ import os
 import sys
 import tempfile
 import threading
+import io
+import types
 import unittest
+from unittest import mock
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -275,6 +278,94 @@ class HttpClient(unittest.TestCase):
         tt.clear_credentials(self.dir)
 
         self.assertIsNone(tt.load_credentials(self.dir))
+
+
+class Account(HttpClient):
+    """What the menu bar app reads: `termtime account --json`, and login with the token on stdin."""
+
+    def setUp(self):
+        super().setUp()
+        self.old_dir = tt.DATA_DIR
+        tt.DATA_DIR = self.dir
+
+    def tearDown(self):
+        tt.DATA_DIR = self.old_dir
+        super().tearDown()
+
+    def test_disconnected_account_info(self):
+        self.assertEqual(tt.account_info(self.dir), {
+            "connected": False, "server": None, "last_sync": None, "last_status": None, "last_message": ""})
+
+    def test_connected_account_info_never_contains_the_token(self):
+        tt.save_credentials(self.url, "1|supersecret", self.dir)
+
+        info = tt.account_info(self.dir)
+
+        self.assertTrue(info["connected"])
+        self.assertEqual(info["server"], self.url)
+        self.assertNotIn("supersecret", json.dumps(info))
+
+    def test_status_keeps_the_last_good_sync_time_through_an_offline_attempt(self):
+        tt.save_credentials(self.url, "1|t", self.dir)
+        tt.write_sync_status(self.dir, {"status": "ok", "uploaded": 3, "rejected": 0, "message": ""}, now=1000)
+        tt.write_sync_status(self.dir, {"status": "offline", "uploaded": 0, "rejected": 0, "message": "down"}, now=2000)
+
+        info = tt.account_info(self.dir)
+
+        self.assertEqual((info["last_sync"], info["last_status"], info["last_message"]), (1000, "offline", "down"))
+
+    def test_login_reads_the_token_from_stdin(self):
+        args = types.SimpleNamespace(server=self.url, token=None, token_stdin=True)
+
+        with mock.patch.object(sys, "stdin", io.StringIO(Stub.token + "\n")):
+            code = tt.cmd_login(args, None)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(tt.load_credentials(self.dir), (self.url, Stub.token))
+
+    def test_login_with_an_empty_stdin_token_fails_and_saves_nothing(self):
+        args = types.SimpleNamespace(server=self.url, token=None, token_stdin=True)
+
+        with mock.patch.object(sys, "stdin", io.StringIO("\n")):
+            code = tt.cmd_login(args, None)
+
+        self.assertEqual(code, 2)
+        self.assertIsNone(tt.load_credentials(self.dir))
+
+    def test_login_with_a_bad_token_fails_and_saves_nothing(self):
+        args = types.SimpleNamespace(server=self.url, token="nope", token_stdin=False)
+
+        self.assertEqual(tt.cmd_login(args, None), 2)
+        self.assertIsNone(tt.load_credentials(self.dir))
+
+    def test_sync_records_its_outcome_for_the_app(self):
+        tt.save_credentials(self.url, Stub.token, self.dir)
+        s = tt.Settings(idle=300, auto="none", projects=(("/w/acme", "Acme"),))
+
+        with mock.patch.object(tt, "read_events", lambda *a, **k: acme_events()):
+            code = tt.cmd_sync(None, s)
+
+        info = tt.account_info(self.dir)
+        self.assertEqual((code, info["last_status"]), (0, "ok"))
+        self.assertIsNotNone(info["last_sync"])
+
+    def test_sync_with_a_rejected_token_exits_2_and_the_app_can_see_why(self):
+        tt.save_credentials(self.url, "revoked", self.dir)
+
+        with mock.patch.object(tt, "read_events", lambda *a, **k: acme_events()):
+            code = tt.cmd_sync(None, tt.Settings(idle=300, auto="none"))
+
+        self.assertEqual(code, 2)
+        self.assertEqual(tt.account_info(self.dir)["last_status"], "auth")
+
+    def test_logout_clears_the_status_too(self):
+        tt.save_credentials(self.url, Stub.token, self.dir)
+        tt.write_sync_status(self.dir, {"status": "ok", "uploaded": 1, "rejected": 0, "message": ""}, now=5)
+
+        tt.cmd_logout(None, None)
+
+        self.assertFalse(tt.account_info(self.dir)["connected"])
+        self.assertIsNone(tt.account_info(self.dir)["last_sync"])
 
 
 if __name__ == "__main__":

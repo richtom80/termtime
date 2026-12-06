@@ -29,6 +29,17 @@ struct FolderTime: Decodable, Identifiable, Hashable {
     var id: String { folder }
 }
 
+/// What `termtime account` prints: the web account this Mac uploads to (never the token).
+struct AccountStatus: Decodable, Equatable {
+    var connected: Bool
+    var server: String?
+    var lastSync: Int?
+    var lastStatus: String?
+    var lastMessage: String?
+
+    static let disconnected = AccountStatus(connected: false, server: nil, lastSync: nil, lastStatus: nil, lastMessage: nil)
+}
+
 /// Mirrors ~/.termtime/config.ini, as `termtime config --json` reads and writes it.
 struct TrackerConfig: Codable, Equatable {
     var idleMinutes: Double = 5

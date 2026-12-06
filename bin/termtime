@@ -16,6 +16,7 @@ Usage:
   termtime login --server URL --token T   connect this Mac to a Termtime web account
   termtime sync                      upload new time to the web account (safe to run any time)
   termtime logout                    forget the web account on this Mac
+  termtime account                   web account status as JSON, for the menu bar app
 
 Range options: --today, --yesterday, --week (default), --last-week, --month,
 --last-month, or --from YYYY-MM-DD [--to YYYY-MM-DD].
@@ -449,6 +450,7 @@ def cmd_config(args, settings):
 
 SERVER_FILE = "server.json"
 SYNC_STATE_FILE = "sync.json"
+SYNC_STATUS_FILE = "sync-status.json"
 BATCH_SIZE = 500
 MAX_SEGMENT_SECONDS = 6 * 3600  # well under the server's 24h limit
 
@@ -562,7 +564,7 @@ def load_credentials(directory: Path = DATA_DIR):
 
 
 def clear_credentials(directory: Path = DATA_DIR) -> None:
-    for name in (SERVER_FILE, SYNC_STATE_FILE):
+    for name in (SERVER_FILE, SYNC_STATE_FILE, SYNC_STATUS_FILE):
         try:
             (directory / name).unlink()
         except FileNotFoundError:
@@ -622,31 +624,70 @@ def _end_ts(segment: dict) -> int:
     return int(datetime.strptime(segment["ended_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
 
 
-def cmd_login(args, settings) -> int:
+def write_sync_status(directory: Path, result: dict, now: int | None = None) -> None:
+    """Remember how the last sync went, for `termtime account`. last_sync only moves on success."""
+    now = int(datetime.now().timestamp()) if now is None else now
+    path = directory / SYNC_STATUS_FILE
     try:
-        client = ServerClient(args.server, args.token)
-        client.projects()  # proves the address and token work before saving anything
-    except ValueError as e:
-        print(f"termtime: {e}", file=sys.stderr)
+        previous = json.loads(path.read_text())
+    except (OSError, ValueError):
+        previous = {}
+    status = {
+        "last_sync": now if result["status"] == "ok" else previous.get("last_sync"),
+        "last_status": result["status"],
+        "last_message": result.get("message", ""),
+    }
+    directory.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(status))
+    os.replace(tmp, path)
+
+
+def account_info(directory: Path = DATA_DIR) -> dict:
+    """What the menu bar app shows about the web account. Never includes the token."""
+    creds = load_credentials(directory)
+    try:
+        status = json.loads((directory / SYNC_STATUS_FILE).read_text()) if creds else {}
+    except (OSError, ValueError):
+        status = {}
+    return {
+        "connected": creds is not None,
+        "server": creds[0] if creds else None,
+        "last_sync": status.get("last_sync"),
+        "last_status": status.get("last_status"),
+        "last_message": status.get("last_message", ""),
+    }
+
+
+def cmd_login(args, settings) -> int:
+    token = args.token
+    if getattr(args, "token_stdin", False):
+        token = sys.stdin.readline().strip()  # keeps the token out of the process list
+    if not token:
+        print("termtime: no token given.", file=sys.stderr)
         return 2
-    except AuthError as e:
+    try:
+        client = ServerClient(args.server, token)
+        client.projects()  # proves the address and token work before saving anything
+    except (ValueError, AuthError) as e:
         print(f"termtime: {e}", file=sys.stderr)
         return 2
     except Offline as e:
         print(f"termtime: {e}", file=sys.stderr)
         return 1
-    save_credentials(args.server, args.token)
+    save_credentials(args.server, token, DATA_DIR)
     print(f"Connected to {args.server}. Run `termtime sync` to upload your time.")
     return 0
 
 
 def cmd_sync(args, settings) -> int:
-    creds = load_credentials()
+    creds = load_credentials(DATA_DIR)
     if not creds:
         print("termtime: not connected. Run `termtime login --server URL --token TOKEN` first.", file=sys.stderr)
         return 2
     client = ServerClient(*creds)
     r = run_sync(read_events(), settings, client, DATA_DIR / SYNC_STATE_FILE)
+    write_sync_status(DATA_DIR, r)
     if r["status"] == "auth":
         print(f"termtime: {r['message']} Run `termtime login` again.", file=sys.stderr)
         return 2
@@ -658,8 +699,13 @@ def cmd_sync(args, settings) -> int:
 
 
 def cmd_logout(args, settings) -> int:
-    clear_credentials()
+    clear_credentials(DATA_DIR)
     print("Disconnected. Your local data is untouched.")
+    return 0
+
+
+def cmd_account(args, settings) -> int:
+    print(json.dumps(account_info(DATA_DIR)))
     return 0
 
 
@@ -689,9 +735,12 @@ def build_parser():
     p.add_argument("--set-json", action="store_true", help="replace the settings with JSON read from stdin")
     p = sub.add_parser("login", help="connect this Mac to a Termtime web account")
     p.add_argument("--server", required=True, metavar="URL")
-    p.add_argument("--token", required=True)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--token")
+    g.add_argument("--token-stdin", action="store_true", help="read the token from the first line of stdin")
     sub.add_parser("sync", help="upload new time to the web account")
     sub.add_parser("logout", help="forget the web account on this Mac")
+    sub.add_parser("account", help="web account status as JSON (used by Termtime.app)")
     return ap
 
 
@@ -708,6 +757,7 @@ def main(argv=None):
         "login": cmd_login,
         "sync": cmd_sync,
         "logout": cmd_logout,
+        "account": cmd_account,
         None: cmd_status,
     }[args.cmd]
     code = handler(args, settings)

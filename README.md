@@ -133,6 +133,11 @@ termtime sync          # upload new time; safe to run any time or from cron; off
 termtime logout        # forget the account on this Mac
 ```
 
+The menu bar app does the same from **Settings > Web account**: paste the server and the device
+token, then it syncs about every 5 minutes (switch off under the same tab) and the panel shows
+"Synced 2 minutes ago", "Offline, will retry" or a warning if the token was revoked. The token is
+handed to the CLI on stdin, so it never appears in the process list.
+
 What is uploaded: for each stretch of active time, its start, end and the website's project id
 (matched by project name, otherwise "unassigned"), plus a snapshot of non-path settings (idle
 minutes, rounding). Never folder paths, commands or tab names. Deploy notes: `web/DEPLOY.md`.

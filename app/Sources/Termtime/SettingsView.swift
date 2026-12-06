@@ -16,6 +16,8 @@ struct SettingsView: View {
                     .tabItem { Label("General", systemImage: "gearshape") }
                 ProjectsTab(draft: $draft)
                     .tabItem { Label("Projects", systemImage: "folder") }
+                AccountTab()
+                    .tabItem { Label("Web account", systemImage: "icloud") }
                 TrackingTab()
                     .tabItem { Label("Tracking", systemImage: "terminal") }
             }
@@ -202,6 +204,68 @@ private struct ProjectsTab: View {
         panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Development")
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         return tildePath(url.path)
+    }
+}
+
+// MARK: - Web account
+
+private struct AccountTab: View {
+    @EnvironmentObject var engine: Engine
+    @State private var server = Engine.defaultServer
+    @State private var token = ""
+    @State private var connecting = false
+
+    var body: some View {
+        Form {
+            if engine.account.connected { connectedSection } else { connectSection }
+            Section("What is shared") {
+                Text("Only the start, end and project of each stretch of active time, plus your idle and rounding settings. Folder paths, commands and tab names never leave this Mac.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var connectSection: some View {
+        Section("Connect to Termtime on the web") {
+            TextField("Server", text: $server)
+            SecureField("Device token", text: $token)
+            HStack {
+                Button("Connect") {
+                    connecting = true
+                    Task {
+                        if await engine.connect(server: server, token: token) { token = "" }
+                        connecting = false
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(token.trimmingCharacters(in: .whitespaces).isEmpty || connecting)
+                if connecting { ProgressView().controlSize(.small) }
+                Spacer()
+                if let url = URL(string: server) { Link("Open the website", destination: url).font(.caption) }
+            }
+            Text("On the website open Devices, choose Add device, and paste the token it shows (only shown once).")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var connectedSection: some View {
+        Section("Connected") {
+            LabeledContent("Server", value: engine.account.server ?? "")
+            let state = engine.syncDescription
+            Label(state.text, systemImage: state.healthy ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(state.healthy ? Color.green : Color.orange)
+            Toggle("Sync automatically (about every 5 minutes)", isOn: $engine.autoSync)
+            HStack {
+                Button("Sync now") { engine.syncNow() }
+                    .disabled(engine.syncing)
+                if engine.syncing { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Disconnect", role: .destructive) { engine.disconnect() }
+            }
+            Text("Disconnecting stops uploads from this Mac. Your local data and anything already on the website are untouched.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

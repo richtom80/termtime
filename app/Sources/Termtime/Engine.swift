@@ -10,6 +10,8 @@ final class Engine: ObservableObject {
     @Published var config = TrackerConfig()
     @Published var lastError: String?
     @Published var hookInstalled = ShellHook.isInstalled
+    @Published var account = AccountStatus.disconnected
+    @Published var syncing = false
 
     @Published var menuBarStyle: MenuBarStyle {
         didSet { UserDefaults.standard.set(menuBarStyle.rawValue, forKey: "menuBarStyle") }
@@ -20,11 +22,16 @@ final class Engine: ObservableObject {
             startTimer()
         }
     }
+    @Published var autoSync: Bool {
+        didSet { UserDefaults.standard.set(autoSync, forKey: "autoSync") }
+    }
     @Published var pythonOverride: String {
         didSet { UserDefaults.standard.set(pythonOverride, forKey: "pythonPath") }
     }
 
     private var timer: Timer?
+    private var lastAutoSync = Date.distantPast
+    nonisolated static let defaultServer = "https://termtime.itdesk.io"
 
     nonisolated static let supportDir = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".termtime/app")
@@ -36,6 +43,7 @@ final class Engine: ObservableObject {
         menuBarStyle = MenuBarStyle(rawValue: d.string(forKey: "menuBarStyle") ?? "") ?? .total
         refreshSeconds = d.object(forKey: "refreshSeconds") as? Int ?? 60
         pythonOverride = d.string(forKey: "pythonPath") ?? ""
+        autoSync = d.object(forKey: "autoSync") as? Bool ?? true
         Engine.installSupportFiles()
         firstRunSetup()
         startTimer()
@@ -130,6 +138,75 @@ final class Engine: ObservableObject {
             } catch {
                 lastError = error.localizedDescription
             }
+            await reloadAccount()
+            // Upload new time in the background, at most every 5 minutes.
+            if autoSync, account.connected, Date().timeIntervalSince(lastAutoSync) > 300 {
+                lastAutoSync = Date()
+                syncNow()
+            }
+        }
+    }
+
+    // MARK: Web account
+
+    private func reloadAccount() async {
+        guard let data = try? await call(["account"]),
+              let status = try? decoder.decode(AccountStatus.self, from: data) else { return }
+        account = status
+    }
+
+    /// Connects this Mac to the website. The token goes in on stdin so it never shows in `ps`.
+    func connect(server: String, token: String) async -> Bool {
+        do {
+            _ = try await call(["login", "--server", server.trimmingCharacters(in: .whitespaces), "--token-stdin"],
+                               input: Data((token.trimmingCharacters(in: .whitespacesAndNewlines) + "\n").utf8))
+            lastError = nil
+            await reloadAccount()
+            syncNow()
+            return true
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
+    }
+
+    func disconnect() {
+        Task {
+            do { _ = try await call(["logout"]) } catch { lastError = error.localizedDescription }
+            await reloadAccount()
+        }
+    }
+
+    func syncNow() {
+        guard account.connected, !syncing else { return }
+        syncing = true
+        Task {
+            do {
+                _ = try await call(["sync"])
+                lastError = nil
+            } catch {
+                lastError = error.localizedDescription
+            }
+            await reloadAccount()
+            syncing = false
+        }
+    }
+
+    /// One line describing the state of the web account, and whether it is healthy.
+    var syncDescription: (text: String, healthy: Bool) {
+        guard account.connected else { return ("Not connected", true) }
+        let when = account.lastSync.map {
+            RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: TimeInterval($0)), relativeTo: Date())
+        }
+        switch account.lastStatus {
+        case "auth":
+            return ("Token rejected. Add this Mac again from Devices on the website.", false)
+        case "offline":
+            return ("Offline, will retry." + (when.map { " Last synced \($0)." } ?? ""), false)
+        case "ok":
+            return ("Synced " + (when ?? "just now"), true)
+        default:
+            return ("Not synced yet", true)
         }
     }
 

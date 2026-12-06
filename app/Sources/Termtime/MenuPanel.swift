@@ -38,6 +38,7 @@ struct MenuPanel: View {
             if let err = engine.lastError {
                 Text(err).font(.caption).foregroundStyle(.red).lineLimit(3)
             }
+            if engine.account.connected { syncRow }
             Divider()
             footer
         }
@@ -106,6 +107,20 @@ struct MenuPanel: View {
                 }
                 .padding(.top, 2)
             }
+        }
+    }
+
+    private var syncRow: some View {
+        let state = engine.syncDescription
+        return HStack(spacing: 6) {
+            Image(systemName: engine.syncing ? "arrow.triangle.2.circlepath.icloud"
+                  : (state.healthy ? "icloud" : "exclamationmark.icloud"))
+                .foregroundStyle(state.healthy ? Color.secondary : Color.orange)
+            Text(engine.syncing ? "Syncing…" : state.text)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            Spacer()
+            Button("Sync now") { engine.syncNow() }
+                .font(.caption).buttonStyle(.borderless).disabled(engine.syncing)
         }
     }
 
