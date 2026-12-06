@@ -172,6 +172,16 @@ class Commands(unittest.TestCase):
         self.assertIn("one", text)
         self.assertIn("pending", text)
 
+    def test_entries_shows_status_from_the_sent_file(self):
+        self.run_cli("add", "Acme", "30m", "--note", "one", "--date", "2026-12-01")
+        self.run_cli("add", "Acme", "15m", "--note", "two", "--date", "2026-12-01")
+        a, b = tt.read_ledger()
+        (tt.DATA_DIR / tt.LEDGER_SENT_FILE).write_text(json.dumps({a["uuid"]: "accepted", b["uuid"]: "rejected: future"}))
+
+        _, out, _ = self.run_cli("entries", "--from", "2026-12-01", "--to", "2026-12-02", "--json")
+
+        self.assertEqual([e["status"] for e in json.loads(out)], ["synced", "rejected: future"])
+
     def test_entries_undo_appends_a_reversal_and_marks_reversed(self):
         self.run_cli("add", "Acme", "30m", "--note", "one", "--date", "2026-12-01")
         short = tt.read_ledger()[0]["uuid"][:8]

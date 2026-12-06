@@ -60,6 +60,18 @@ class FakeClient:
             raise self.error
         self.settings_pushed.append(snapshot)
 
+    ledger_reject = {}
+    ledger_posted = None
+
+    def post_ledger(self, entries):
+        if self.error:
+            raise self.error
+        if self.ledger_posted is None:
+            self.ledger_posted = []
+        self.ledger_posted.append(list(entries))
+        return [{"uuid": e["uuid"], **({"status": "rejected", "reason": self.ledger_reject[e["uuid"]]}
+                                         if e["uuid"] in self.ledger_reject else {"status": "accepted"})} for e in entries]
+
 
 class Segments(unittest.TestCase):
     def setUp(self):
@@ -113,6 +125,110 @@ class Segments(unittest.TestCase):
 
         self.assertEqual(snap["idle_minutes"], 5)
         self.assertNotIn("/Users/me", json.dumps(snap))
+
+
+class LedgerUpload(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.state = self.dir / "sync.json"
+        self.ledger = self.dir / "ledger.jsonl"
+        self.s = tt.Settings(idle=300, auto="none", projects=(("/w/acme", "Acme"),))
+        self._saved = tt.DATA_DIR
+        tt.DATA_DIR = self.dir
+
+    def tearDown(self):
+        tt.DATA_DIR = self._saved
+        self.tmp.cleanup()
+
+    def add(self, project="Acme", minutes=30, kind="manual"):
+        e = tt.new_entry(kind, project, minutes, date(2026, 12, 1), "workshop", int(datetime(2026, 12, 6, 12).timestamp()))
+        tt.append_entry(self.ledger, e)
+        return e
+
+    def sync(self, c, **kw):
+        return tt.run_sync([], self.s, c, self.state, ledger_path=self.ledger, **kw)
+
+    def test_pending_entries_upload_with_resolved_project_id(self):
+        e = self.add()
+        c = FakeClient()
+
+        r = self.sync(c)
+
+        [[sent]] = c.ledger_posted
+        self.assertEqual(sent, {"uuid": e["uuid"], "kind": "manual", "project_id": 7, "work_date": "2026-12-01",
+                                "minutes": 30, "note": "workshop", "reverses_uuid": None, "created_at": e["created_at"]})
+        self.assertEqual((r["ledger_uploaded"], r["ledger_rejected"]), (1, 0))
+        self.assertEqual(tt.read_sent(self.dir)[e["uuid"]], "accepted")
+
+    def test_uploaded_entries_are_not_sent_twice(self):
+        self.add()
+        c = FakeClient()
+        self.sync(c)
+        self.sync(c)
+
+        self.assertEqual(len(c.ledger_posted), 1)
+
+    def test_unknown_project_stays_pending(self):
+        e = self.add(project="Nowhere")
+        c = FakeClient()
+
+        r = self.sync(c)
+
+        self.assertIsNone(c.ledger_posted)
+        self.assertEqual(r["ledger_unmatched"], 1)
+        self.assertNotIn(e["uuid"], tt.read_sent(self.dir))
+
+    def test_server_rejection_is_recorded_with_its_reason(self):
+        e = self.add()
+        c = FakeClient()
+        c.ledger_reject = {e["uuid"]: "project_not_allowed"}
+
+        r = self.sync(c)
+        self.sync(c)
+
+        self.assertEqual(r["ledger_rejected"], 1)
+        self.assertEqual(tt.read_sent(self.dir)[e["uuid"]], "rejected: project_not_allowed")
+        self.assertEqual(len(c.ledger_posted), 1)  # never retried
+
+    def test_offline_leaves_entries_pending(self):
+        e = self.add()
+
+        r = self.sync(FakeClient(error=tt.Offline("down")))
+
+        self.assertEqual(r["status"], "offline")
+        self.assertNotIn(e["uuid"], tt.read_sent(self.dir))
+
+    def test_resync_does_not_resend_sent_entries(self):
+        self.add()
+        c = FakeClient()
+        self.sync(c)
+        self.sync(c, resync=True)
+
+        self.assertEqual(len(c.ledger_posted), 1)
+
+    def test_reversal_uploads_after_its_original_without_a_project_id(self):
+        a = self.add()
+        r = tt.undo_entry(self.ledger, a["uuid"][:8], "oops", int(datetime(2026, 12, 6, 12).timestamp()))
+        c = FakeClient()
+
+        self.sync(c)
+
+        [batch] = c.ledger_posted
+        self.assertEqual([x["uuid"] for x in batch], [a["uuid"], r["uuid"]])
+        self.assertIsNone(batch[1]["project_id"])
+        self.assertEqual(batch[1]["reverses_uuid"], a["uuid"])
+
+    def test_reversal_of_an_entry_that_cannot_upload_yet_waits(self):
+        a = self.add(project="Nowhere")
+        r = tt.undo_entry(self.ledger, a["uuid"][:8], "oops", int(datetime(2026, 12, 6, 12).timestamp()))
+        c = FakeClient()
+
+        res = self.sync(c)
+
+        self.assertIsNone(c.ledger_posted)
+        self.assertEqual(res["ledger_unmatched"], 2)
+        self.assertNotIn(r["uuid"], tt.read_sent(self.dir))
 
 
 class RunSync(unittest.TestCase):

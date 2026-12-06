@@ -774,6 +774,9 @@ class ServerClient:
     def post_segments(self, segments: list) -> list:
         return self._request("POST", "/segments", {"segments": segments})["results"]
 
+    def post_ledger(self, entries: list) -> list:
+        return self._request("POST", "/ledger", {"entries": entries})["results"]
+
     def put_settings(self, snapshot: dict) -> None:
         self._request("PUT", "/device/settings", {"settings": snapshot})
 
@@ -818,7 +821,66 @@ def _write_state(path: Path, uploaded_through: int) -> None:
     os.replace(tmp, path)
 
 
-def run_sync(events, settings: Settings, client, state_path: Path, resync: bool = False) -> dict:
+def _write_sent(directory: Path, sent: dict) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / LEDGER_SENT_FILE
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(sent))
+    os.replace(tmp, path)
+
+
+def upload_ledger(client, entries: list, resolve, directory: Path, result: dict) -> None:
+    """Upload ledger entries the server has not answered yet, in file order, in batches.
+
+    `resolve(name)` gives the website project id for a project name, or None. An entry whose project
+    is not on the website, or a reversal whose original has not uploaded, stays pending (counted in
+    result["ledger_unmatched"]). The server's answer, including a rejection, is final and recorded
+    in ledger-sent.json, so rejected entries are never retried.
+    """
+    sent = read_sent(directory)
+    ok = {u for u, state in sent.items() if state in ("accepted", "duplicate")}
+    ready, blocked = [], 0
+    for e in entries:
+        if e["uuid"] in sent:
+            continue
+        if e["kind"] == "reversal":
+            original = e.get("reverses_uuid")
+            if original in ok:
+                pid = None
+            elif str(sent.get(original, "")).startswith("rejected"):
+                sent[e["uuid"]] = "rejected: the entry it undoes was rejected"
+                result["ledger_rejected"] += 1
+                continue
+            else:
+                blocked += 1
+                continue
+        else:
+            pid = resolve(e["project"])
+            if pid is None:
+                blocked += 1
+                continue
+        ready.append({"uuid": e["uuid"], "kind": e["kind"], "project_id": pid, "work_date": e["work_date"],
+                      "minutes": e["minutes"], "note": e["note"], "reverses_uuid": e.get("reverses_uuid"),
+                      "created_at": e.get("created_at")})
+        ok.add(e["uuid"])
+    result["ledger_unmatched"] += blocked
+    try:
+        for i in range(0, len(ready), BATCH_SIZE):
+            batch = ready[i:i + BATCH_SIZE]
+            for item in client.post_ledger(batch):
+                if item["status"] == "rejected":
+                    sent[item["uuid"]] = f"rejected: {item.get('reason', 'unknown')}"
+                    result["ledger_rejected"] += 1
+                else:
+                    sent[item["uuid"]] = item["status"]
+                    result["ledger_uploaded"] += item["status"] == "accepted"
+            _write_sent(directory, sent)
+    finally:
+        _write_sent(directory, sent)
+
+
+def run_sync(events, settings: Settings, client, state_path: Path, resync: bool = False,
+             ledger_path: Path | None = None) -> dict:
     """Upload segments newer than the last successful sync. Never raises for network/auth problems.
 
     Returns {"status": "ok"|"offline"|"auth", "uploaded": n, "rejected": n, "message": str}.
@@ -826,7 +888,8 @@ def run_sync(events, settings: Settings, client, state_path: Path, resync: bool 
     resync=True ignores saved progress and uploads all history again; the server replaces this
     device's older rows for the same spans, which is how re-linking a folder to a project fixes past time.
     """
-    result = {"status": "ok", "uploaded": 0, "rejected": 0, "message": ""}
+    result = {"status": "ok", "uploaded": 0, "rejected": 0, "message": "",
+              "ledger_uploaded": 0, "ledger_rejected": 0, "ledger_unmatched": 0}
     try:
         server_projects = client.projects()
         names = {}
@@ -847,6 +910,12 @@ def run_sync(events, settings: Settings, client, state_path: Path, resync: bool 
                     result["uploaded"] += item["status"] == "accepted"
             through = max(_end_ts(sg) for sg in batch)
             _write_state(state_path, through)
+        ledger = read_ledger(ledger_path)
+        if ledger:
+            def resolve(name):
+                found = names.get(name.strip().lower(), [])
+                return found[0] if len(found) == 1 else None
+            upload_ledger(client, ledger, resolve, state_path.parent, result)
         client.put_settings(settings_snapshot(settings))
     except AuthError as e:
         return {**result, "status": "auth", "message": str(e)}
@@ -930,7 +999,14 @@ def cmd_sync(args, settings) -> int:
     if r["status"] == "offline":
         print(f"termtime: offline, will retry next time. ({r['message']})")
         return 0
-    print(f"Synced: {r['uploaded']} uploaded" + (f", {r['rejected']} rejected" if r["rejected"] else "") + ".")
+    line = f"Synced: {r['uploaded']} uploaded" + (f", {r['rejected']} rejected" if r["rejected"] else "")
+    if r["ledger_uploaded"] or r["ledger_rejected"]:
+        line += f"; {r['ledger_uploaded']} manual entries uploaded"
+        line += f", {r['ledger_rejected']} refused (see `termtime entries`)" if r["ledger_rejected"] else ""
+    print(line + ".")
+    if r["ledger_unmatched"]:
+        print(f"termtime: {r['ledger_unmatched']} manual entries are waiting: their project is not on the website "
+              "(or is spelled differently). They upload once the names match.")
     return 0
 
 
