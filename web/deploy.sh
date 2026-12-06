@@ -14,7 +14,7 @@ if [ -n "$(git status --porcelain -- .)" ]; then
   echo "warning: uncommitted changes in web/ are NOT deployed (only HEAD is)" >&2
 fi
 
-git archive --format=tar HEAD:web | ssh "${HOST}" "set -e
+git -C "$(git rev-parse --show-toplevel)" archive --format=tar HEAD:web | ssh "${HOST}" "set -e
   mkdir -p '${BASE}/releases/${TS}' '${BASE}/shared/storage'
   tar -x -C '${BASE}/releases/${TS}'"
 
