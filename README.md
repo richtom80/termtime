@@ -30,7 +30,7 @@ A macOS menu bar app shows today's total and a per-project breakdown; a zsh hook
      `(unassigned)`.
 3. **Termtime.app**, a menu bar app (`app/`), shows today's total in the menu bar and a panel with
    today, this week and this month per project, plus CSV export. Its settings window covers the
-   idle threshold, long commands, rounding, project names and grouping, menu bar display, refresh
+   idle threshold, long commands, billing rounding, project names and grouping, menu bar display, refresh
    rate and launch at login. It adds the shell hook to `~/.zshrc` on first launch, and can remove it again from Settings.
    (`extras/termtime.1m.sh` is a lighter SwiftBar alternative.)
 
@@ -71,6 +71,19 @@ termtime folders             # every folder seen and its project: handy for sett
 termtime config              # where the settings file is
 ```
 
+Time Termtime couldn't see, or time it got wrong, can be added and corrected, with a required note:
+
+```bash
+termtime add "Acme website" 1h30m --date 2026-12-01 --note "Client workshop, off-machine"
+termtime adjust "Acme website" -45m --date 2026-12-03 --note "Left the agent running over lunch"
+termtime entries --month                       # the audit trail: what, when, why, and whether it has synced
+termtime entries --undo 3f9a1c2e --note "Entered twice"   # adds a reversing row; nothing is ever deleted
+```
+
+Entries are saved in `~/.termtime/ledger.jsonl` (works offline) and uploaded with `termtime sync`. The app has the
+same under **Settings > Entries**, and the website under **Entries**. You can only change your own time, on projects
+you are assigned to, and a project's day can't go below zero. Names must match the website's project names.
+
 Ranges: `--today`, `--yesterday`, `--week`, `--last-week`, `--month`, `--last-month`, or
 `--from 2026-12-01 --to 2026-12-15`.
 
@@ -84,7 +97,7 @@ idle_minutes = 5            # longest gap that still counts as working
 long_command_minutes = 0    # count running builds/tests up to this long (0 = treat like idle)
 auto_project = git          # git | roots | none
 roots = ~/Development, ~/Projects, ~/Code, ~/Sites
-round_minutes = 0           # round daily totals up to 6 or 15 minutes for billing
+round_minutes = 0           # billing block: each project's day is rounded UP to whole blocks (e.g. 30: 2 min -> 30, 31 -> 60)
 hide_unassigned = false
 
 [projects]
@@ -113,8 +126,8 @@ python3 -m unittest discover -s tests
 
 ## Privacy
 
-Everything stays on your Mac. The log holds timestamps, a tab id and the folder you were in; the
-commands you type are never recorded, and nothing is sent anywhere.
+Everything stays on your Mac unless you connect a web account. The log holds timestamps, a tab id and the folder you were in; the
+commands you type are never recorded. With a web account, only the items under [Web sync](#web-sync-optional) are uploaded.
 
 ## License
 
@@ -144,6 +157,10 @@ triangle means the name isn't on the site, so that time uploads as unassigned). 
 "Link…" menu too. When you press Save after changing links, past time is sent again and moves to the
 linked project (`termtime sync --resync` does the same by hand; `termtime projects` lists the choices).
 
+**Billing rounding** (`round_minutes`) is applied the same way on the Mac and on the website: per person, per
+project, per day, after manual time and adjustments are added. Reports show the billable (rounded) time, the real
+time, and an "adjusted" marker where a person added or changed time. Unassigned time is never rounded.
+
 What is uploaded: for each stretch of active time, its start, end and the website's project id
 (matched by project name, otherwise "unassigned"), plus a snapshot of non-path settings (idle
-minutes, rounding). Never folder paths, commands or tab names. Deploy notes: `web/DEPLOY.md`.
+minutes, rounding), and any manual time or adjustments you add, with their notes. Never folder paths, commands or tab names. Deploy notes: `web/DEPLOY.md`.
