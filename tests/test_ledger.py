@@ -254,6 +254,24 @@ class LocalTotals(unittest.TestCase):
         got = self.totals([], self.entries(("manual", 30, "Acme", 2)), day=1)
         self.assertEqual(got, {})
 
+    def test_effective_ledger_drops_entries_the_server_refused(self):
+        a = entry(minutes=30)
+        b = entry(kind="adjustment", minutes=-10)
+        c = entry(minutes=15)
+        sent = {a["uuid"]: "accepted", b["uuid"]: "rejected: would_go_negative"}
+        self.assertEqual([e["uuid"] for e in tt.effective_ledger([a, b, c], sent)], [a["uuid"], c["uuid"]])
+
+    def test_effective_ledger_drops_a_reversal_of_a_refused_entry(self):
+        a = entry(minutes=30)
+        r = tt.new_entry("reversal", "Acme", -30, D, "oops", NOW, reverses=a["uuid"])
+        self.assertEqual(tt.effective_ledger([a, r], {a["uuid"]: "rejected: future"}), [])
+
+    def test_refused_entries_do_not_change_local_totals(self):
+        a = entry(minutes=30)
+        b = entry(kind="adjustment", minutes=-30)
+        sent = {b["uuid"]: "rejected: would_go_negative"}
+        self.assertEqual(self.totals([], tt.effective_ledger([a, b], sent)), {("2026-12-01", "Acme"): 1800})
+
     def test_summary_includes_ledger_time(self):
         with tempfile.TemporaryDirectory() as d:
             saved = (tt.LEDGER_PATH, tt.CONFIG_PATH, tt.DATA_DIR, tt.LOG_PATH)

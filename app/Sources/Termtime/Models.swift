@@ -67,7 +67,7 @@ struct LedgerEntry: Decodable, Identifiable, Equatable {
     var reversed: Bool
 
     var id: String { uuid }
-    var canUndo: Bool { kind != "reversal" && !reversed }
+    var canUndo: Bool { kind != "reversal" && !reversed && !status.hasPrefix("rejected") }
     var timeText: String {
         "\(minutes < 0 ? "-" : "+")\(abs(minutes) / 60):" + String(format: "%02d", abs(minutes) % 60)
     }

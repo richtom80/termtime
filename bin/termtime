@@ -432,6 +432,18 @@ def entry_status(entry: dict, sent: dict) -> str:
     return "synced" if state in ("accepted", "duplicate") else state
 
 
+def effective_ledger(entries: list, sent: dict) -> list:
+    """The entries that count toward local totals: everything except what the server refused, and
+    reversals of refused entries. Pending entries count, so the Mac matches the website once synced."""
+    def refused(uuid_):
+        return str(sent.get(uuid_, "")).startswith("rejected")
+    return [e for e in entries if not refused(e["uuid"]) and not refused(e.get("reverses_uuid") or "")]
+
+
+def read_effective_ledger() -> list:
+    return effective_ledger(read_ledger(), read_sent())
+
+
 def _hm_signed(minutes: int) -> str:
     return ("-" if minutes < 0 else "+") + f"{abs(minutes) // 60}:{abs(minutes) % 60:02d}"
 
@@ -493,7 +505,7 @@ def cmd_entries(args, settings):
 def cmd_report(args, settings):
     first, last = resolve_range(args)
     start, end = day_start(first), day_start(last + timedelta(days=1))
-    by_day, _, _ = tally(read_events(LOG_PATH, start, end), settings, start, end, ledger=read_ledger())
+    by_day, _, _ = tally(read_events(LOG_PATH, start, end), settings, start, end, ledger=read_effective_ledger())
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
     projects = sorted({p for (_, p) in by_day}, key=lambda p: (p == UNASSIGNED, p.lower()))
     print(f"Timesheet {first.isoformat()} to {last.isoformat()}  (hours:minutes)\n")
@@ -523,7 +535,7 @@ def cmd_report(args, settings):
 def cmd_csv(args, settings):
     first, last = resolve_range(args)
     start, end = day_start(first), day_start(last + timedelta(days=1))
-    by_day, _, _ = tally(read_events(LOG_PATH, start, end), settings, start, end, ledger=read_ledger())
+    by_day, _, _ = tally(read_events(LOG_PATH, start, end), settings, start, end, ledger=read_effective_ledger())
     out = open(args.output, "w", newline="") if args.output else sys.stdout
     w = csv.writer(out)
     w.writerow(["date", "project", "hours", "minutes"])
@@ -550,7 +562,7 @@ def cmd_status(args, settings):
     today = date.today()
     start, end = day_start(today), int(datetime.now().timestamp()) + 1
     events = read_events(LOG_PATH, start, end)
-    by_day, _, mapper = tally(events, settings, start, end, ledger=read_ledger())
+    by_day, _, mapper = tally(events, settings, start, end, ledger=read_effective_ledger())
     here = mapper(os.getcwd())
     print(f"This folder counts toward: {here}")
     if not LOG_PATH.exists():
@@ -576,7 +588,7 @@ def cmd_summary(args, settings):
     week0, month0 = week_month_bounds(today)
     first = min(week0, month0)
     events = read_events(LOG_PATH, day_start(first), now + 1)
-    by_day, by_folder, mapper = tally(events, settings, day_start(first), now + 1, ledger=read_ledger())
+    by_day, by_folder, mapper = tally(events, settings, day_start(first), now + 1, ledger=read_effective_ledger())
 
     def projects_since(d0):
         totals = defaultdict(int)
