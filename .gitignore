@@ -3,3 +3,6 @@ build/
 __pycache__/
 *.pyc
 .DS_Store
+
+# built front-end assets are committed (no Node on the server)
+!web/public/build/
