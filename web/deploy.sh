@@ -24,6 +24,7 @@ ssh "${HOST}" "set -e
   cd 'releases/${TS}'
   ln -sfn ../../shared/.env .env
   rm -rf storage && ln -sfn ../../shared/storage storage
+  mkdir -p ../../shared/well-known && ln -sfn ../../../shared/well-known public/.well-known
   mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs
   composer install --no-dev -o --no-interaction
   php artisan migrate --force
