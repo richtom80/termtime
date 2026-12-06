@@ -25,6 +25,19 @@ class DailyTotals
      */
     public static function compute(string $fromDate, string $toDate, ?Closure $scope = null): array
     {
+        return self::build($fromDate, $toDate, $scope, false);
+    }
+
+    /** The real seconds (recorded + ledger, may be zero or negative) for one person, project and day. */
+    public static function realSeconds(int $userId, int $projectId, string $date): int
+    {
+        $rows = self::build($date, $date, fn ($q) => $q->where('user_id', $userId)->where('project_id', $projectId), true);
+
+        return array_sum(array_column($rows, 'real'));
+    }
+
+    private static function build(string $fromDate, string $toDate, ?Closure $scope, bool $keepNonPositive): array
+    {
         $cells = []; // "user|project|date" => [user, project, date, recorded, ledger, adjusted]
 
         // Widest possible UTC window for local days in any timezone (offsets are within +/-14h).
@@ -78,7 +91,7 @@ class DailyTotals
         $out = [];
         foreach ($cells as $c) {
             $real = $c['recorded'] + $c['ledger'];
-            if ($real <= 0) {
+            if ($real <= 0 && ! $keepNonPositive) {
                 continue;
             }
             $c['real'] = $real;

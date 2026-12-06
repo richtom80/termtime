@@ -60,7 +60,7 @@ class SegmentIngest
         if ($device->segments()->where('uuid', $uuid)->exists()) {
             return ['uuid' => $uuid, 'status' => 'duplicate'];
         }
-        if ($projectId !== null && ! $this->projectAllowed($device->user_id, $projectId)) {
+        if ($projectId !== null && ! ProjectAccess::allowed($device->user_id, $projectId)) {
             return $fail('project_not_allowed');
         }
 
@@ -111,15 +111,6 @@ class SegmentIngest
         } catch (\Throwable) {
             return null;
         }
-    }
-
-    private function projectAllowed(int $userId, int $projectId): bool
-    {
-        return DB::table('projects')->where('id', $projectId)->whereNull('archived_at')
-            ->whereExists(fn ($q) => $q->selectRaw('1')->from('project_user')
-                ->whereColumn('project_user.project_id', 'projects.id')
-                ->where('project_user.user_id', $userId)->whereNull('project_user.removed_at'))
-            ->exists();
     }
 
     private function incomingWins(int $start, int $deviceId, TimeSegment $other): bool
