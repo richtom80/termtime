@@ -87,8 +87,16 @@ class LedgerServiceTest extends TestCase
 
     public function test_future_date_rejected(): void
     {
-        $this->rejected(['work_date' => '2026-12-07'], 'future');
+        $this->rejected(['work_date' => '2026-12-08'], 'future');
         $this->rejected(['work_date' => 'not a date'], 'invalid_date');
+    }
+
+    public function test_todays_date_on_a_mac_ahead_of_the_account_timezone_is_accepted(): void
+    {
+        // 12:00 UTC on the 6th is already the 7th in Auckland (UTC+13): a Mac there adds time for "today".
+        $e = $this->ledger->record($this->user, $this->data(['work_date' => '2026-12-07']), 'cli');
+
+        $this->assertSame('2026-12-07', $e->work_date->format('Y-m-d'));
     }
 
     public function test_unassigned_or_unallowed_project_rejected(): void

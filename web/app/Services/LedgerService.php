@@ -56,7 +56,7 @@ class LedgerService
                 if (! is_int($projectId)) {
                     throw new LedgerRejected('invalid');
                 }
-                $date = $this->date($user, $data['work_date'] ?? null);
+                $date = $this->date($data['work_date'] ?? null);
                 if (! ProjectAccess::allowed($user->id, $projectId)) {
                     throw new LedgerRejected('project_not_allowed');
                 }
@@ -134,14 +134,15 @@ class LedgerService
         return $original;
     }
 
-    private function date(User $user, mixed $value): string
+    private function date(mixed $value): string
     {
         if (! is_string($value) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)
             || CarbonImmutable::createFromFormat('!Y-m-d', $value)?->format('Y-m-d') !== $value) {
             throw new LedgerRejected('invalid_date');
         }
-        $tz = in_array($user->timezone, \DateTimeZone::listIdentifiers(), true) ? $user->timezone : 'UTC';
-        if ($value > CarbonImmutable::now($tz)->format('Y-m-d')) {
+        // The Mac's "today" can be ahead of the account's timezone setting (which defaults to UTC), and a
+        // refusal is final, so only reject dates that are still in the future in the furthest-ahead zone.
+        if ($value > CarbonImmutable::now('Pacific/Kiritimati')->format('Y-m-d')) {
             throw new LedgerRejected('future');
         }
 
