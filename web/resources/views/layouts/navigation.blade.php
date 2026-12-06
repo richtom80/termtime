@@ -12,9 +12,13 @@
 
                 <!-- Navigation Links -->
                 <div class="hidden space-x-8 sm:-my-px sm:ms-10 sm:flex">
-                    <x-nav-link :href="route('dashboard')" :active="request()->routeIs('dashboard')">
-                        {{ __('Dashboard') }}
-                    </x-nav-link>
+                    <x-nav-link :href="route('reports.index')" :active="request()->routeIs('reports.*')">{{ __('Reports') }}</x-nav-link>
+                    <x-nav-link :href="route('devices.index')" :active="request()->routeIs('devices.*')">{{ __('Devices') }}</x-nav-link>
+                    @can('admin')
+                        <x-nav-link :href="route('admin.users.index')" :active="request()->routeIs('admin.users.*')">{{ __('Users') }}</x-nav-link>
+                        <x-nav-link :href="route('admin.clients.index')" :active="request()->routeIs('admin.clients.*')">{{ __('Clients') }}</x-nav-link>
+                        <x-nav-link :href="route('admin.projects.index')" :active="request()->routeIs('admin.projects.*')">{{ __('Projects') }}</x-nav-link>
+                    @endcan
                 </div>
             </div>
 
@@ -67,9 +71,13 @@
     <!-- Responsive Navigation Menu -->
     <div :class="{'block': open, 'hidden': ! open}" class="hidden sm:hidden">
         <div class="pt-2 pb-3 space-y-1">
-            <x-responsive-nav-link :href="route('dashboard')" :active="request()->routeIs('dashboard')">
-                {{ __('Dashboard') }}
-            </x-responsive-nav-link>
+            <x-responsive-nav-link :href="route('reports.index')" :active="request()->routeIs('reports.*')">{{ __('Reports') }}</x-responsive-nav-link>
+            <x-responsive-nav-link :href="route('devices.index')" :active="request()->routeIs('devices.*')">{{ __('Devices') }}</x-responsive-nav-link>
+            @can('admin')
+                <x-responsive-nav-link :href="route('admin.users.index')">{{ __('Users') }}</x-responsive-nav-link>
+                <x-responsive-nav-link :href="route('admin.clients.index')">{{ __('Clients') }}</x-responsive-nav-link>
+                <x-responsive-nav-link :href="route('admin.projects.index')">{{ __('Projects') }}</x-responsive-nav-link>
+            @endcan
         </div>
 
         <!-- Responsive Settings Options -->

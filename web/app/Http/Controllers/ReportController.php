@@ -1,0 +1,103 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\ReportService;
+use App\Support\DateRange;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use InvalidArgumentException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class ReportController extends Controller
+{
+    private const RANGES = ['today', 'yesterday', 'week', 'last-week', 'month', 'last-month', 'custom'];
+
+    private const VIEWS = ['projects', 'clients', 'days', 'people'];
+
+    public function index(Request $request)
+    {
+        $user = $request->user();
+        [$range, $error] = $this->range($request);
+        $view = $this->view($request);
+        $report = ReportService::for($user);
+
+        $data = match ($view) {
+            'projects' => $report->byProject($range),
+            'clients' => $report->byClient($range),
+            'days' => $report->byDay($range),
+            'people' => $report->byPerson($range),
+        };
+
+        return view('reports.index', [
+            'view' => $view,
+            'range' => $range,
+            'rangeKey' => $range->key,
+            'error' => $error,
+            'data' => $data,
+            'total' => array_sum(array_column($data, 'seconds')),
+            'views' => array_filter(self::VIEWS, fn ($v) => $v !== 'people' || Gate::allows('view-people')),
+            'query' => $request->only(['range', 'from', 'to']),
+            'ranges' => self::RANGES,
+        ]);
+    }
+
+    public function csv(Request $request): StreamedResponse
+    {
+        $user = $request->user();
+        [$range] = $this->range($request);
+        $withPerson = Gate::allows('view-people');
+        $rows = ReportService::for($user)->rows($range);
+        $name = 'termtime-'.$range->start->setTimezone($range->tz)->format('Y-m-d').'.csv';
+
+        return response()->streamDownload(function () use ($rows, $withPerson) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, array_merge(['date'], $withPerson ? ['person'] : [], ['client', 'project', 'hours']), ',', '"', '');
+            foreach ($rows as $r) {
+                fputcsv($out, array_merge(
+                    [$r['date']],
+                    $withPerson ? [$this->cell($r['person']?->name)] : [],
+                    [$this->cell($r['client']?->name), $this->cell($r['project']?->name ?? '(unassigned)'), number_format($r['seconds'] / 3600, 2, '.', '')],
+                ), ',', '"', '');
+            }
+            fclose($out);
+        }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /** @return array{0: DateRange, 1: ?string} */
+    private function range(Request $request): array
+    {
+        $tz = $request->user()->timezone;
+        $key = (string) $request->query('range', 'week');
+        $key = in_array($key, self::RANGES, true) ? $key : 'week';
+
+        try {
+            return [DateRange::fromKey($key, $this->str($request, 'from'), $this->str($request, 'to'), $tz), null];
+        } catch (InvalidArgumentException $e) {
+            return [DateRange::fromKey('week', null, null, $tz), $e->getMessage()];
+        }
+    }
+
+    private function view(Request $request): string
+    {
+        $view = (string) $request->query('view', 'projects');
+        abort_if($view === 'people' && Gate::denies('view-people'), 403);
+
+        return in_array($view, self::VIEWS, true) ? $view : 'projects';
+    }
+
+    private function str(Request $request, string $key): ?string
+    {
+        $v = $request->query($key);
+
+        return is_string($v) ? $v : null;
+    }
+
+    /** Spreadsheet formula injection guard: a leading = + - @ tab or CR is neutralised. */
+    private function cell(?string $value): string
+    {
+        $value = (string) $value;
+
+        return preg_match('/^[=+\-@\t\r]/', $value) ? "'".$value : $value;
+    }
+}
