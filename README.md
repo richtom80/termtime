@@ -119,8 +119,10 @@ and starts a tray icon at sign-in. Open a new terminal window to start tracking.
 | Command Prompt (cmd.exe) | cmd has no hooks, so this needs [Clink](https://chrisant996.github.io/clink/) (`winget install chrisant996.Clink`). Run the installer again afterwards and it registers `windows/clink/termtime.lua`. Without Clink, cmd is not tracked. |
 | WSL (Linux shells inside Windows) | Not tracked by the Windows hooks. Use the zsh hook inside WSL; its log stays in the Linux home folder. |
 
-The tray icon shows a green dot while time is being recorded, and its menu lists today's total by project, this
-week and this month, with shortcuts to sync, open this week's report, and edit settings.
+The tray icon shows a green dot while time is being recorded. Click it for a panel with today's, this week's
+and this month's per-project bars, the web account's sync status, and buttons to export a CSV, refresh, or open
+Settings. Settings has tabs for idle/rounding rules, named projects, manual time and adjustments (with undo), the
+web account, and the PowerShell/cmd hooks - the same things the Mac app's Settings window has.
 
 Differences from the Mac: Windows records when you run a command and when it finishes, not every pause while typing,
 so long stretches of only reading or typing at a prompt count up to the idle threshold, as usual. Windows PowerShell 5.1
