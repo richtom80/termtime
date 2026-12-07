@@ -39,5 +39,5 @@ Expand-Archive $zip -DestinationPath (Join-Path $stage 'python') -Force
 # -sval: skip WiX's own ICE validation, which objects to per-user installs under LocalAppData (what we want).
 # The CI workflow installs and removes the result on a real machine instead.
 wix build -arch x64 -sval -d "Version=$Version" -d "Stage=$stage" -o $Out (Join-Path $PSScriptRoot 'Termtime.wxs')
-if ($LASTEXITCODE -ne 0) { throw "wix build failed ($LASTEXITCODE)" }
+if ($LASTEXITCODE -ne 0) { wix --version; wix build -? | Select-Object -First 60; throw "wix build failed ($LASTEXITCODE)" }
 Write-Host "Built $Out"
