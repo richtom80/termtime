@@ -155,7 +155,7 @@ class ReportPageTest extends TestCase
             ->assertDontSee('=HYPERLINK("http://evil"', false)->assertSee('=HYPERLINK(&quot;http://evil&quot;', false);
     }
 
-    /** @return array{sheet: string, styles: string} */
+    /** @return array{sheet: string, summary: string, styles: string} */
     private function xlsx(User $viewer, string $query = 'range=week'): array
     {
         $res = $this->actingAs($viewer)->get("/reports.xlsx?{$query}")->assertOk();
@@ -164,7 +164,7 @@ class ReportPageTest extends TestCase
         file_put_contents($file, $res->getContent());
         $zip = new \ZipArchive;
         $this->assertTrue($zip->open($file) === true, 'not a zip');
-        $out = ['sheet' => $zip->getFromName('xl/worksheets/sheet1.xml'), 'styles' => $zip->getFromName('xl/styles.xml')];
+        $out = ['summary' => $zip->getFromName('xl/worksheets/sheet1.xml'), 'sheet' => $zip->getFromName('xl/worksheets/sheet2.xml'), 'styles' => $zip->getFromName('xl/styles.xml')];
         foreach (['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels'] as $part) {
             $this->assertNotFalse($zip->getFromName($part), "missing {$part}");
         }
@@ -190,5 +190,31 @@ class ReportPageTest extends TestCase
         $this->get('/reports.xlsx')->assertRedirect('/login');
         $this->assertStringNotContainsString('Other Person', $this->xlsx($this->proj)['sheet']);
         $this->assertStringContainsString('Other Person', $this->xlsx($this->admin)['sheet']);
+    }
+
+    public function test_xlsx_summary_sheet_totals_each_project_over_the_range(): void
+    {
+        $x = $this->xlsx($this->admin);
+
+        $this->assertNotFalse(simplexml_load_string($x['summary']));
+        $this->assertStringContainsString('Summary', $this->zipPart($this->admin, 'xl/workbook.xml'));
+        $this->assertStringContainsString('Daily', $this->zipPart($this->admin, 'xl/workbook.xml'));
+        $this->assertStringContainsString('<v>3</v>', $x['summary']);    // Website: 1h + 2h on two people, one line
+        $this->assertStringContainsString('<v>0.5</v>', $x['summary']);  // the second project
+        $this->assertSame(2, substr_count($x['summary'], 'Acme Ltd'));   // one line per project, not per day or person
+        $this->assertMatchesRegularExpression('/<f>SUM\(C2:C3\)<\/f>/', $x['summary']);
+    }
+
+    private function zipPart(User $viewer, string $part): string
+    {
+        $file = tempnam(sys_get_temp_dir(), 'xl');
+        file_put_contents($file, $this->actingAs($viewer)->get('/reports.xlsx?range=week')->getContent());
+        $zip = new \ZipArchive;
+        $zip->open($file);
+        $body = $zip->getFromName($part);
+        $zip->close();
+        unlink($file);
+
+        return $body;
     }
 }

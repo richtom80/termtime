@@ -84,7 +84,26 @@ class ReportController extends Controller
         ), $rows);
 
         $first = $withPerson ? 4 : 3; // zero-based column of "Billable hours"
-        $bytes = XlsxWriter::build('Termtime', $headers, $body, [$first, $first + 1, $first + 2], $withPerson ? [12, 22, 24, 28, 15, 12, 17, 10] : [12, 24, 28, 15, 12, 17, 10]);
+
+        // One line per client and project over the whole range, summed from the same daily rows.
+        $byProject = [];
+        foreach ($rows as $r) {
+            $key = ($r['client']?->id ?? 0).'-'.($r['project']?->id ?? 0);
+            $byProject[$key] ??= ['client' => $r['client']?->name ?? '', 'project' => $r['project']?->name ?? '(unassigned)', 's' => 0, 'r' => 0, 'l' => 0, 'days' => []];
+            $byProject[$key]['s'] += $r['seconds'];
+            $byProject[$key]['r'] += $r['real_seconds'];
+            $byProject[$key]['l'] += $r['ledger_seconds'];
+            $byProject[$key]['days'][$r['date']] = true;
+        }
+        usort($byProject, fn ($a, $b) => [$a['client'], $a['project']] <=> [$b['client'], $b['project']]);
+        $summary = array_map(fn ($p) => [$p['client'], $p['project'], round($p['s'] / 3600, 2), round($p['r'] / 3600, 2), round($p['l'] / 3600, 2), round(($p['s'] - $p['r']) / 3600, 2), count($p['days'])], $byProject);
+
+        $bytes = XlsxWriter::build([
+            ['name' => 'Summary', 'headers' => ['Client', 'Project', 'Billable hours', 'Real hours', 'Adjustment hours', 'Added by rounding', 'Days'],
+                'rows' => $summary, 'sum' => [2, 3, 4, 5], 'widths' => [24, 28, 15, 12, 17, 18, 8]],
+            ['name' => 'Daily', 'headers' => $headers, 'rows' => $body, 'sum' => [$first, $first + 1, $first + 2],
+                'widths' => $withPerson ? [12, 22, 24, 28, 15, 12, 17, 10] : [12, 24, 28, 15, 12, 17, 10]],
+        ]);
         $name = 'termtime-'.$range->start->setTimezone($range->tz)->format('Y-m-d').'.xlsx';
 
         return response($bytes, 200, [
