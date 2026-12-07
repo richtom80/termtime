@@ -83,7 +83,7 @@ class Installer(unittest.TestCase):
                 "-ProfilePaths", f"{self.p1},{self.p2}", "-SkipClink", "-SkipTray"]
         r = run(base, env=clean_env())
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn(str(stage / "shell" / "termtime.ps1"), self.p1.read_text())
+        self.assertIn(os.path.join("stage", "shell", "termtime.ps1"), self.p1.read_text())   # tail only: Windows has 8.3 and long spellings of one temp folder
         self.assertFalse(self.prefix.exists(), "nothing is copied elsewhere")
         r = run(base + ["-Remove"], env=clean_env())
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
