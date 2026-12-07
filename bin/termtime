@@ -636,11 +636,19 @@ def cmd_summary(args, settings):
     print()
 
 
+def tilde_path(p: str, home: str, P=os.path) -> str:
+    """Shorten a path under the home folder to ~/..., always with forward slashes so the file reads the same everywhere."""
+    pk, hk = P.normcase(p), P.normcase(home)
+    if pk == hk or pk.startswith(hk.rstrip(P.sep) + P.sep):
+        return "~" + p[len(home):].replace(P.sep, "/")
+    return p
+
+
 def settings_to_dict(s: Settings) -> dict:
     home = str(HOME)
 
     def tilde(p):
-        return "~" + p[len(home):] if p == home or p.startswith(home + "/") else p
+        return tilde_path(p, home)
 
     return {
         "idle_minutes": s.idle / 60,

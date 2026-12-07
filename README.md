@@ -3,13 +3,13 @@
 <img src="app/icon/preview.png" alt="Termtime icon" width="128" align="right">
 
 Tracks how long you actively work in each project folder in Terminal, and turns it into timesheets.
-A macOS menu bar app shows today's total and a per-project breakdown; a zsh hook does the logging.
+A macOS menu bar app (or a Windows tray icon) shows today's total and a per-project breakdown; a shell hook does the logging (zsh on Mac, PowerShell and cmd on Windows).
 
 <img src="app/icon/menubar-preview.png" alt="Menu bar icon, idle and tracking, in light and dark menu bars" width="352">
 
 ## Requirements
 
-- macOS 13 or later
+- macOS 13 or later (or Windows 10/11, see [Windows](#windows))
 - zsh (the macOS default shell)
 - python3 (comes with the Xcode command line tools)
 - To build the app: Xcode, or the command line tools (with Xcode installed, the build script uses it automatically)
@@ -58,6 +58,36 @@ For the `termtime` command line tool as well:
 ```
 
 It links `termtime` into `~/.local/bin` and prints the `~/.zshrc` line, without editing the file.
+
+## Windows
+
+Termtime also runs on Windows 10 and 11. It tracks **PowerShell** (Windows PowerShell 5.1 and PowerShell 7),
+**Command Prompt** (cmd.exe) and anything in **Windows Terminal** that runs one of those, and writes the same
+log, so reports, billing rounding, manual time and web sync all work the same way.
+
+Needs Python 3 (`winget install Python.Python.3.12`). Then, from a checkout of this repo:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\install.ps1
+```
+
+The installer copies Termtime to `%USERPROFILE%\.termtime\app`, puts the `termtime` command on your PATH, adds one
+line to the end of your PowerShell profile (a copy of the original is kept as `profile.ps1.termtime-backup`),
+and starts a tray icon at sign-in. Open a new terminal window to start tracking. Remove it all with
+`windows\install.ps1 -Remove` (your time log is left alone).
+
+| Where you work | How it's tracked |
+| --- | --- |
+| PowerShell, in the console, Windows Terminal or VS Code | `shell/termtime.ps1` wraps your prompt and the Enter key. Your prompt theme (oh-my-posh, starship) keeps working. |
+| Command Prompt (cmd.exe) | cmd has no hooks, so this needs [Clink](https://chrisant996.github.io/clink/) (`winget install chrisant996.Clink`). Run the installer again afterwards and it registers `windows/clink/termtime.lua`. Without Clink, cmd is not tracked. |
+| WSL (Linux shells inside Windows) | Not tracked by the Windows hooks. Use the zsh hook inside WSL; its log stays in the Linux home folder. |
+
+The tray icon shows a green dot while time is being recorded, and its menu lists today's total by project, this
+week and this month, with shortcuts to sync, open this week's report, and edit settings.
+
+Differences from the Mac: Windows records when you run a command and when it finishes, not every pause while typing,
+so long stretches of only reading or typing at a prompt count up to the idle threshold, as usual. Windows PowerShell 5.1
+refuses to run your own profile on a fresh PC; the installer warns and `-FixExecutionPolicy` fixes it for your account only.
 
 ## Use
 

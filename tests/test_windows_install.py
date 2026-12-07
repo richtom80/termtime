@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from shells import per_shell
+from shells import clean_env, per_shell
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,7 +27,7 @@ class Installer(unittest.TestCase):
     def run_install(self, *extra):
         cmd = [self.shell, "-NoProfile", "-NonInteractive", "-File", str(INSTALL), "-Prefix", str(self.prefix),
                "-ProfilePaths", f"{self.p1},{self.p2}", "-SkipPath", "-SkipTray", "-SkipClink", *extra]
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=dict(os.environ))
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=clean_env())
 
     def test_copies_the_files_and_hooks_the_profiles(self):
         r = self.run_install()
@@ -66,7 +66,7 @@ class Installer(unittest.TestCase):
         self.run_install()
         data = self.tmp / "data"
         script = f". '{self.prefix / 'shell' / 'termtime.ps1'}' -Force; $null = prompt"
-        env = dict(os.environ, TERMTIME_DIR=str(data))
+        env = clean_env(TERMTIME_DIR=str(data))
         r = subprocess.run([self.shell, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         kinds = [l.split("\t")[2] for l in (data / "activity.log").read_text().splitlines()]

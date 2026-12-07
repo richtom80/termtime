@@ -93,7 +93,7 @@ class Mapping(unittest.TestCase):
             s = tt.load_settings(p)
             self.assertEqual((s.idle, s.round_minutes), (600, 6))
             self.assertEqual(s.projects[0][1], "Acme Ltd")
-            self.assertTrue(s.projects[0][0].endswith("Code/Acme"))
+            self.assertTrue(s.projects[0][0].endswith(os.path.join("Code", "Acme")))
 
     def test_starter_config_parses(self):
         with tempfile.TemporaryDirectory() as d:

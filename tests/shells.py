@@ -6,6 +6,7 @@
 The decorated name ends up None; unittest finds the generated Something_pwsh, Something_powershell.
 """
 
+import os
 import shutil
 import sys
 import unittest
@@ -21,3 +22,11 @@ def per_shell(cls):
     if not SHELLS:
         setattr(mod, f"{cls.__name__}_noshell", unittest.skip("no PowerShell installed")(type(f"{cls.__name__}_noshell", (cls,), {"shell": None, "__module__": cls.__module__})))
     return None
+
+
+def clean_env(**extra):
+    """The environment for a PowerShell child. PowerShell 7 exports a PSModulePath that Windows
+    PowerShell 5.1 can't load its own modules from, so children get the default one."""
+    env = {k: v for k, v in os.environ.items() if k.lower() != "psmodulepath"}
+    env.update(extra)
+    return env

@@ -61,3 +61,18 @@ class MacStillWorks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TildePaths(unittest.TestCase):
+    def test_home_is_shortened_with_forward_slashes_on_windows(self):
+        t = lambda p: tt.tilde_path(p, r"C:\Users\Me", ntpath)
+        self.assertEqual(t(r"C:\Users\Me"), "~")
+        self.assertEqual(t(r"C:\Users\Me\Development\acme-*"), "~/Development/acme-*")
+        self.assertEqual(t(r"c:\users\me\Code"), "~/Code")           # drive and folder case don't matter
+        self.assertEqual(t(r"C:\Users\Meg\Code"), r"C:\Users\Meg\Code")  # a different user, not a child of Me
+        self.assertEqual(t(r"D:\Work"), r"D:\Work")
+
+    def test_posix_unchanged(self):
+        import posixpath
+        self.assertEqual(tt.tilde_path("/Users/me/Code/x", "/Users/me", posixpath), "~/Code/x")
+        self.assertEqual(tt.tilde_path("/Users/mel/Code", "/Users/me", posixpath), "/Users/mel/Code")

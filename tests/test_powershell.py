@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 
-from shells import per_shell
+from shells import clean_env, per_shell
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -36,7 +36,7 @@ class PowerShellHook(unittest.TestCase):
 
     def run_ps(self, body: str, env_extra=None, pre: str = "") -> subprocess.CompletedProcess:
         script = f"{pre}\n. '{HOOK}' -Force\n{body}"
-        env = dict(os.environ, TERMTIME_DIR=str(self.dir), HOME=self.tmp, USERPROFILE=self.tmp)
+        env = clean_env(TERMTIME_DIR=str(self.dir), HOME=self.tmp, USERPROFILE=self.tmp)
         env.update(env_extra or {})
         return subprocess.run([self.shell, "-NoProfile", "-NonInteractive", "-Command", script],
                               capture_output=True, text=True, env=env, timeout=60)
@@ -97,7 +97,7 @@ class PowerShellHook(unittest.TestCase):
 
     def test_not_interactive_means_not_tracking(self):
         script = f". '{HOOK}'\n$null = prompt"  # no -Force: a script run, not a person at a prompt
-        env = dict(os.environ, TERMTIME_DIR=str(self.dir), HOME=self.tmp, USERPROFILE=self.tmp)
+        env = clean_env(TERMTIME_DIR=str(self.dir), HOME=self.tmp, USERPROFILE=self.tmp)
         r = subprocess.run([self.shell, "-NoProfile", "-NonInteractive", "-Command", script],
                            capture_output=True, text=True, env=env, timeout=60, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stderr)

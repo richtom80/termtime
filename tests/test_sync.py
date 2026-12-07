@@ -419,6 +419,7 @@ class HttpClient(unittest.TestCase):
         tt.ServerClient("https://example.com", "t")
         tt.ServerClient("http://localhost:8000", "t")
 
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX modes; the file sits in the user's own profile folder")
     def test_credentials_are_stored_with_mode_600_and_round_trip(self):
         tt.save_credentials(self.url, "1|secret", self.dir)
 
