@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 
-from shells import clean_env, per_shell
+from shells import clean_env, per_shell, run
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,8 +34,8 @@ class TrayPreview(unittest.TestCase):
 
     def preview(self):
         env = clean_env(TERMTIME_DIR=str(self.data), TERMTIME_CLI=str(self.cli))
-        r = subprocess.run([self.shell, "-NoProfile", "-NonInteractive", "-File", str(TRAY), "-Preview"],
-                           capture_output=True, text=True, env=env, timeout=60)
+        r = run([self.shell, "-NoProfile", "-NonInteractive", "-File", str(TRAY), "-Preview"],
+                           env=env, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout.splitlines()
 

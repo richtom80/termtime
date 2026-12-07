@@ -29,4 +29,12 @@ def clean_env(**extra):
     PowerShell 5.1 can't load its own modules from, so children get the default one."""
     env = {k: v for k, v in os.environ.items() if k.lower() != "psmodulepath"}
     env.update(extra)
+    # A CI runner has no one to answer a first-run prompt or reach the update server.
+    env.update(POWERSHELL_UPDATECHECK="Off", POWERSHELL_TELEMETRY_OPTOUT="1", DOTNET_CLI_TELEMETRY_OPTOUT="1")
     return env
+
+
+def run(cmd, **kw):
+    """subprocess.run for a shell child: closed stdin, captured text output, a timeout."""
+    kw.setdefault("timeout", 60)
+    return __import__("subprocess").run(cmd, capture_output=True, text=True, stdin=__import__("subprocess").DEVNULL, **kw)

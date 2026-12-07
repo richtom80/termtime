@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 
-from shells import clean_env, per_shell
+from shells import clean_env, per_shell, run
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -38,8 +38,8 @@ class PowerShellHook(unittest.TestCase):
         script = f"{pre}\n. '{HOOK}' -Force\n{body}"
         env = clean_env(TERMTIME_DIR=str(self.dir), HOME=self.tmp, USERPROFILE=self.tmp)
         env.update(env_extra or {})
-        return subprocess.run([self.shell, "-NoProfile", "-NonInteractive", "-Command", script],
-                              capture_output=True, text=True, env=env, timeout=60)
+        return run([self.shell, "-NoProfile", "-NonInteractive", "-Command", script],
+                              env=env, timeout=60)
 
     def events(self, with_exit=False):
         ev = tt.read_events(self.dir / "activity.log")
@@ -98,8 +98,8 @@ class PowerShellHook(unittest.TestCase):
     def test_not_interactive_means_not_tracking(self):
         script = f". '{HOOK}'\n$null = prompt"  # no -Force: a script run, not a person at a prompt
         env = clean_env(TERMTIME_DIR=str(self.dir), HOME=self.tmp, USERPROFILE=self.tmp)
-        r = subprocess.run([self.shell, "-NoProfile", "-NonInteractive", "-Command", script],
-                           capture_output=True, text=True, env=env, timeout=60, stdin=subprocess.DEVNULL)
+        r = run([self.shell, "-NoProfile", "-NonInteractive", "-Command", script],
+                           env=env, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse((self.dir / "activity.log").exists())
 
