@@ -17,6 +17,7 @@ Route::redirect('/dashboard', '/reports')->name('dashboard');
 Route::middleware('auth')->group(function () {
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
     Route::get('/reports.csv', [ReportController::class, 'csv'])->name('reports.csv');
+    Route::get('/reports.xlsx', [ReportController::class, 'xlsx'])->name('reports.xlsx');
 });
 
 Route::middleware('auth')->group(function () {

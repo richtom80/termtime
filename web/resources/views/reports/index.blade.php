@@ -12,7 +12,8 @@
 <x-app-layout>
     <x-slot name="header">{{ __('Reports') }} <span class="ml-1 font-normal text-mute">{{ $range->label() }}</span></x-slot>
     <x-slot name="actions">
-        <a class="btn" href="{{ route('reports.csv', array_merge($query, ['view' => $view])) }}"><x-icon name="download" /> Export CSV</a>
+        <a class="btn" href="{{ route('reports.xlsx', array_merge($query, ['view' => $view])) }}"><x-icon name="download" /> Export Excel</a>
+        <a class="btn btn-quiet" href="{{ route('reports.csv', array_merge($query, ['view' => $view])) }}">CSV</a>
     </x-slot>
 
     <div class="space-y-4" x-data="{ custom: {{ $rangeKey === 'custom' ? 'true' : 'false' }} }">

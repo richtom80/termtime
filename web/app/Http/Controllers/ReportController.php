@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Services\ReportService;
+use App\Services\XlsxWriter;
 use App\Support\DateRange;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -65,6 +67,30 @@ class ReportController extends Controller
             }
             fclose($out);
         }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    public function xlsx(Request $request): Response
+    {
+        [$range] = $this->range($request);
+        $withPerson = Gate::allows('view-people');
+        $rows = ReportService::for($request->user())->rows($range);
+
+        $headers = array_merge(['Date'], $withPerson ? ['Person'] : [], ['Client', 'Project', 'Billable hours', 'Real hours', 'Adjustment hours', 'Adjusted']);
+        $body = array_map(fn ($r) => array_merge(
+            [$r['date']],
+            $withPerson ? [$r['person']?->name ?? ''] : [],
+            [$r['client']?->name ?? '', $r['project']?->name ?? '(unassigned)',
+                round($r['seconds'] / 3600, 2), round($r['real_seconds'] / 3600, 2), round($r['ledger_seconds'] / 3600, 2), $r['adjusted'] ? 'yes' : 'no'],
+        ), $rows);
+
+        $first = $withPerson ? 4 : 3; // zero-based column of "Billable hours"
+        $bytes = XlsxWriter::build('Termtime', $headers, $body, [$first, $first + 1, $first + 2], $withPerson ? [12, 22, 24, 28, 15, 12, 17, 10] : [12, 24, 28, 15, 12, 17, 10]);
+        $name = 'termtime-'.$range->start->setTimezone($range->tz)->format('Y-m-d').'.xlsx';
+
+        return response($bytes, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="'.$name.'"',
+        ]);
     }
 
     /**

@@ -154,4 +154,41 @@ class ReportPageTest extends TestCase
         $this->actingAs($this->acct)->get('/reports?range=week')
             ->assertDontSee('=HYPERLINK("http://evil"', false)->assertSee('=HYPERLINK(&quot;http://evil&quot;', false);
     }
+
+    /** @return array{sheet: string, styles: string} */
+    private function xlsx(User $viewer, string $query = 'range=week'): array
+    {
+        $res = $this->actingAs($viewer)->get("/reports.xlsx?{$query}")->assertOk();
+        $this->assertStringContainsString('spreadsheetml.sheet', $res->headers->get('Content-Type'));
+        $file = tempnam(sys_get_temp_dir(), 'xl');
+        file_put_contents($file, $res->getContent());
+        $zip = new \ZipArchive;
+        $this->assertTrue($zip->open($file) === true, 'not a zip');
+        $out = ['sheet' => $zip->getFromName('xl/worksheets/sheet1.xml'), 'styles' => $zip->getFromName('xl/styles.xml')];
+        foreach (['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels'] as $part) {
+            $this->assertNotFalse($zip->getFromName($part), "missing {$part}");
+        }
+        $zip->close();
+        unlink($file);
+
+        return $out;
+    }
+
+    public function test_xlsx_export_has_numeric_hours_a_total_and_no_live_formulas_from_names(): void
+    {
+        $x = $this->xlsx($this->admin);
+
+        $this->assertNotFalse(simplexml_load_string($x['sheet']), 'sheet is well-formed XML');
+        $this->assertStringContainsString('<v>2</v>', $x['sheet']);                         // Other's 2h as a number, not text
+        $this->assertMatchesRegularExpression('/<f>SUM\(E2:E\d+\)<\/f>/', $x['sheet']);       // total row sums the hours column
+        $this->assertStringContainsString('=HYPERLINK(&quot;http://evil&quot;,&quot;x&quot;)', $x['sheet']);   // kept as text
+        $this->assertStringNotContainsString('<f>HYPERLINK', $x['sheet']);
+    }
+
+    public function test_xlsx_requires_login_and_hides_people_from_project_role(): void
+    {
+        $this->get('/reports.xlsx')->assertRedirect('/login');
+        $this->assertStringNotContainsString('Other Person', $this->xlsx($this->proj)['sheet']);
+        $this->assertStringContainsString('Other Person', $this->xlsx($this->admin)['sheet']);
+    }
 }
