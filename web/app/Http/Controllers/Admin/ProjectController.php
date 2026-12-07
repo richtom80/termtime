@@ -22,10 +22,13 @@ class ProjectController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        Project::create($request->validate([
+        $project = Project::create($request->validate([
             'name' => ['required', 'string', 'max:255'],
             'client_id' => ['nullable', 'exists:clients,id'],
         ]));
+
+        // Devices only receive assigned projects, so start with the creator on it.
+        $project->users()->attach($request->user());
 
         return redirect()->route('admin.projects.index')->with('status', 'Project created.');
     }

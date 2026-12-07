@@ -113,6 +113,17 @@ class AdminTest extends TestCase
         $this->assertSame($client->id, Project::where('name', 'Website')->firstOrFail()->client_id);
     }
 
+    public function test_creating_a_project_assigns_only_its_creator(): void
+    {
+        $admin = $this->admin();
+        $this->admin();
+
+        $this->actingAs($admin)->post('/admin/projects', ['name' => 'Website']);
+
+        $project = Project::where('name', 'Website')->firstOrFail();
+        $this->assertSame([$admin->id], $project->users()->wherePivotNull('removed_at')->pluck('users.id')->all());
+    }
+
     public function test_archiving_a_project_keeps_its_segments(): void
     {
         $project = Project::factory()->create();
