@@ -10,8 +10,19 @@ import os
 import shutil
 import sys
 import unittest
+from pathlib import Path
 
 SHELLS = [s for s in ("pwsh", "powershell") if shutil.which(s)]
+
+
+def find_tray_exe():
+    """The built Termtime.Tray.exe under windows/tray, preferring the most recently built one
+    (Debug or Release, any platform/RID). Build it first:
+        dotnet build windows/tray/Termtime.Tray -p:Platform=x64
+    Returns None if it hasn't been built yet."""
+    root = Path(__file__).resolve().parent.parent
+    candidates = list((root / "windows" / "tray" / "Termtime.Tray" / "bin").glob("**/Termtime.Tray.exe"))
+    return max(candidates, key=lambda p: p.stat().st_mtime) if candidates else None
 
 
 def per_shell(cls):

@@ -1,21 +1,20 @@
-"""The tray app's menu content (-Preview), run under pwsh against the real CLI (skipped without pwsh)."""
+"""The tray app's menu content (--preview), run against the real CLI (skipped if not built)."""
 
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
 import unittest
 
-from shells import clean_env, per_shell, run
+from shells import clean_env, find_tray_exe, run
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TRAY = ROOT / "windows" / "Termtime-Tray.ps1"
+TRAY_EXE = find_tray_exe()
 
 
-@per_shell
+@unittest.skipUnless(TRAY_EXE, "Termtime.Tray.exe not built - see shells.find_tray_exe")
 class TrayPreview(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -34,8 +33,7 @@ class TrayPreview(unittest.TestCase):
 
     def preview(self):
         env = clean_env(TERMTIME_DIR=str(self.data), TERMTIME_CLI=str(self.cli))
-        r = run([self.shell, "-NoProfile", "-NonInteractive", "-File", str(TRAY), "-Preview"],
-                           env=env, timeout=60)
+        r = run([str(TRAY_EXE), "--preview"], env=env, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout.splitlines()
 

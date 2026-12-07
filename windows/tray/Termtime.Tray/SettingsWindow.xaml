@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Window
+    x:Class="Termtime_Tray.SettingsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:helpers="using:Termtime_Tray.Helpers"
+    xmlns:models="using:Termtime_Tray.Models"
+    xmlns:vm="using:Termtime_Tray.ViewModels"
+    mc:Ignorable="d">
+
+    <NavigationView
+        x:Name="NavView"
+        IsSettingsVisible="False"
+        IsBackButtonVisible="Collapsed"
+        IsBackEnabled="False"
+        PaneDisplayMode="Left"
+        SelectionChanged="NavView_SelectionChanged">
+        <NavigationView.MenuItems>
+            <NavigationViewItem Content="General" Tag="0" />
+            <NavigationViewItem Content="Projects" Tag="1" />
+            <NavigationViewItem Content="Entries" Tag="2" />
+            <NavigationViewItem Content="Web account" Tag="3" />
+            <NavigationViewItem Content="Tracking" Tag="4" />
+        </NavigationView.MenuItems>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <ScrollViewer Grid.Row="0" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                          HorizontalContentAlignment="Stretch">
+                <Grid HorizontalAlignment="Stretch">
+
+                    <!-- General -->
+                    <StackPanel Padding="24" Spacing="16" MaxWidth="820" HorizontalAlignment="Left"
+                                Visibility="{x:Bind helpers:SettingsConverters.VisibleIfSelected(ViewModel.SelectedIndex, 0), Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="Idle after (minutes):" VerticalAlignment="Center" Width="260" />
+                            <NumberBox Value="{x:Bind ViewModel.General.IdleMinutes, Mode=TwoWay}"
+                                       Minimum="1" Maximum="60" SpinButtonPlacementMode="Inline" Width="110" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="Count running commands for up to (minutes, 0 = off):" VerticalAlignment="Center" Width="260" TextWrapping="Wrap" />
+                            <NumberBox Value="{x:Bind ViewModel.General.LongCommandMinutes, Mode=TwoWay}"
+                                       Minimum="0" Maximum="480" SmallChange="5" SpinButtonPlacementMode="Inline" Width="110" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="Round each day's total up to:" VerticalAlignment="Center" Width="260" />
+                            <ComboBox ItemsSource="{x:Bind vm:GeneralTabViewModel.RoundLabels}"
+                                      SelectedIndex="{x:Bind ViewModel.General.RoundIndex, Mode=TwoWay}" Width="160" />
+                        </StackPanel>
+                        <ToggleSwitch Header="Leave unassigned time out of totals"
+                                      IsOn="{x:Bind ViewModel.General.HideUnassigned, Mode=TwoWay}" />
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="Tray tooltip shows:" VerticalAlignment="Center" Width="260" />
+                            <ComboBox ItemsSource="{x:Bind vm:GeneralTabViewModel.TooltipLabels}"
+                                      SelectedIndex="{x:Bind ViewModel.General.TooltipIndex, Mode=TwoWay}" Width="220" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="Refresh every:" VerticalAlignment="Center" Width="260" />
+                            <ComboBox ItemsSource="{x:Bind vm:GeneralTabViewModel.RefreshLabels}"
+                                      SelectedIndex="{x:Bind ViewModel.General.RefreshIndex, Mode=TwoWay}" Width="220" />
+                        </StackPanel>
+                        <ToggleSwitch Header="Start Termtime when I sign in"
+                                      IsOn="{x:Bind ViewModel.General.StartAtLogin, Mode=TwoWay}" />
+                    </StackPanel>
+
+                    <!-- Projects -->
+                    <StackPanel Padding="24" Spacing="10" MaxWidth="820" HorizontalAlignment="Left"
+                                Visibility="{x:Bind helpers:SettingsConverters.VisibleIfSelected(ViewModel.SelectedIndex, 1), Mode=OneWay}">
+                        <TextBlock Text="Named projects (folder =&gt; project name):" FontWeight="SemiBold" />
+                        <ListView ItemsSource="{x:Bind ViewModel.Projects.Projects}"
+                                  SelectedItem="{x:Bind ViewModel.Projects.SelectedProject, Mode=TwoWay}"
+                                  Height="140" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="models:ProjectMapping">
+                                    <TextBlock Text="{x:Bind helpers:SettingsConverters.ProjectMappingText(Folder, Name), Mode=OneTime}" />
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Folder:" VerticalAlignment="Center" Width="90" />
+                            <TextBox Grid.Column="1" Text="{x:Bind ViewModel.Projects.FolderText, Mode=TwoWay}" />
+                            <Button Grid.Column="2" Content="Browse..." Click="BrowseProjectFolder_Click" />
+                        </Grid>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Project name:" VerticalAlignment="Center" Width="90" />
+                            <TextBox Grid.Column="1" Text="{x:Bind ViewModel.Projects.NameText, Mode=TwoWay}" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Add / Update" Style="{StaticResource AccentButtonStyle}"
+                                    Command="{x:Bind ViewModel.Projects.AddOrUpdateProjectCommand}" />
+                            <Button Content="Remove selected" Command="{x:Bind ViewModel.Projects.RemoveSelectedProjectCommand}" />
+                        </StackPanel>
+
+                        <TextBlock Text="Folders that aren't named above:" Margin="0,10,0,0" />
+                        <ComboBox ItemsSource="{x:Bind vm:ProjectsTabViewModel.AutoProjectLabels}"
+                                  SelectedIndex="{x:Bind ViewModel.Projects.AutoProjectIndex, Mode=TwoWay}"
+                                  HorizontalAlignment="Stretch" />
+
+                        <TextBlock Text="Root folders:" Margin="0,10,0,0" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ListView Grid.Column="0" ItemsSource="{x:Bind ViewModel.Projects.Roots}"
+                                      SelectedItem="{x:Bind ViewModel.Projects.SelectedRoot, Mode=TwoWay}"
+                                      Height="80" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <TextBlock Text="{x:Bind}" />
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                            <StackPanel Grid.Column="1" Spacing="8">
+                                <Button Content="Add root..." Click="AddRoot_Click" HorizontalAlignment="Stretch" />
+                                <Button Content="Remove selected" Command="{x:Bind ViewModel.Projects.RemoveSelectedRootCommand}" HorizontalAlignment="Stretch" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- Entries -->
+                    <StackPanel Padding="24" Spacing="10" MaxWidth="820" HorizontalAlignment="Left"
+                                Visibility="{x:Bind helpers:SettingsConverters.VisibleIfSelected(ViewModel.SelectedIndex, 2), Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="16">
+                            <RadioButton x:Name="AddTimeRadio" Content="Add time" GroupName="EntryType"
+                                         Checked="AddTimeRadio_Checked" />
+                            <RadioButton x:Name="AdjustRadio" Content="Adjust (+/-)" GroupName="EntryType"
+                                         Checked="AdjustRadio_Checked" />
+                        </StackPanel>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="160" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="150" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Project:" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1" Text="{x:Bind ViewModel.Entries.Project, Mode=TwoWay}" />
+                            <TextBlock Grid.Column="2" Text="Day:" VerticalAlignment="Center" Margin="12,0,0,0" />
+                            <CalendarDatePicker x:Name="EntryDatePicker" Grid.Column="3"
+                                                 Date="{x:Bind ViewModel.Entries.Date, Mode=TwoWay}" />
+                        </Grid>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="160" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Time (e.g. 1h30m, or -45m to adjust):" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1" Text="{x:Bind ViewModel.Entries.Duration, Mode=TwoWay}" />
+                        </Grid>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Note (required):" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1" Text="{x:Bind ViewModel.Entries.Note, Mode=TwoWay}" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Button Content="Save" Style="{StaticResource AccentButtonStyle}"
+                                    Command="{x:Bind ViewModel.Entries.SaveCommand}" />
+                            <TextBlock Text="{x:Bind ViewModel.Entries.StatusText, Mode=OneWay}"
+                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}" VerticalAlignment="Center"
+                                       Visibility="{x:Bind helpers:BarConverters.VisibleIfNotEmpty(ViewModel.Entries.StatusText), Mode=OneWay}" />
+                        </StackPanel>
+
+                        <TextBlock Text="History:" Margin="0,10,0,0" />
+                        <ListView ItemsSource="{x:Bind ViewModel.Entries.HistoryLines}"
+                                  SelectedIndex="{x:Bind ViewModel.Entries.SelectedIndex, Mode=TwoWay}"
+                                  Height="160" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <TextBlock Text="{x:Bind}" TextTrimming="CharacterEllipsis" />
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                        <Button Content="Undo selected" Click="UndoSelected_Click" />
+                    </StackPanel>
+
+                    <!-- Web account -->
+                    <StackPanel Padding="24" Spacing="12" MaxWidth="820" HorizontalAlignment="Left"
+                                Visibility="{x:Bind helpers:SettingsConverters.VisibleIfSelected(ViewModel.SelectedIndex, 3), Mode=OneWay}">
+                        <StackPanel Spacing="12"
+                                    Visibility="{x:Bind helpers:BarConverters.VisibleIf(ViewModel.Account.Connected), Mode=OneWay}">
+                            <TextBlock Text="{x:Bind ViewModel.Account.ServerLine, Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind ViewModel.Account.SyncText, Mode=OneWay}"
+                                       Foreground="{x:Bind helpers:BarConverters.SyncTextBrush(ViewModel.Account.SyncHealthy), Mode=OneWay}" />
+                            <ToggleSwitch Header="Sync automatically (about every 5 minutes)"
+                                          IsOn="{x:Bind ViewModel.Account.AutoSync, Mode=TwoWay}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Sync now" Style="{StaticResource AccentButtonStyle}"
+                                        Command="{x:Bind ViewModel.Account.SyncNowCommand}" />
+                                <Button Content="Disconnect" Command="{x:Bind ViewModel.Account.DisconnectCommand}"
+                                        Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Spacing="12"
+                                    Visibility="{x:Bind helpers:BarConverters.CollapsedIf(ViewModel.Account.Connected), Mode=OneWay}">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Server:" VerticalAlignment="Center" Width="110" />
+                                <TextBox Grid.Column="1" Text="{x:Bind ViewModel.Account.ServerInput, Mode=TwoWay}" />
+                            </Grid>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Device token:" VerticalAlignment="Center" Width="110" />
+                                <PasswordBox Grid.Column="1" Password="{x:Bind ViewModel.Account.TokenInput, Mode=TwoWay}" />
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Button Content="Connect" Style="{StaticResource AccentButtonStyle}"
+                                        Command="{x:Bind ViewModel.Account.ConnectCommand}" />
+                                <TextBlock Text="{x:Bind ViewModel.Account.StatusText, Mode=OneWay}"
+                                           Foreground="{ThemeResource SystemFillColorCriticalBrush}" VerticalAlignment="Center"
+                                           Visibility="{x:Bind helpers:BarConverters.VisibleIfNotEmpty(ViewModel.Account.StatusText), Mode=OneWay}" />
+                            </StackPanel>
+                            <TextBlock Text="On the website open Devices, choose Add device, and paste the token it shows (only shown once)."
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <TextBlock Margin="0,16,0,0" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   Text="Only the start, end and project of each stretch of active time, plus your idle and rounding settings, and any manual time or adjustments you add (with their notes), are uploaded. Folder paths, commands and window titles never leave this PC." />
+                    </StackPanel>
+
+                    <!-- Tracking -->
+                    <StackPanel Padding="24" Spacing="12" MaxWidth="820" HorizontalAlignment="Left"
+                                Visibility="{x:Bind helpers:SettingsConverters.VisibleIfSelected(ViewModel.SelectedIndex, 4), Mode=OneWay}">
+                        <TextBlock Text="{x:Bind ViewModel.Tracking.HookStatusText, Mode=OneWay}"
+                                   Foreground="{x:Bind helpers:SettingsConverters.StatusBrush(ViewModel.Tracking.Hooked), Mode=OneWay}"
+                                   TextWrapping="Wrap" />
+                        <Button Content="{x:Bind ViewModel.Tracking.HookButtonText, Mode=OneWay}"
+                                Command="{x:Bind ViewModel.Tracking.ToggleHookCommand}" />
+                        <TextBlock Text="{x:Bind ViewModel.Tracking.ClinkStatusText, Mode=OneWay}"
+                                   Foreground="{x:Bind helpers:SettingsConverters.StatusBrush(ViewModel.Tracking.ClinkInstalled), Mode=OneWay}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Text="{x:Bind ViewModel.Tracking.LogPathText, Mode=OneWay}" TextWrapping="Wrap" Margin="0,10,0,0" />
+                        <TextBlock Text="{x:Bind ViewModel.Tracking.ConfigPathText, Mode=OneWay}" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Open data folder" Click="OpenDataFolder_Click" />
+                            <Button Content="Edit settings file" Click="EditSettingsFile_Click" />
+                        </StackPanel>
+                        <TextBlock Text="{x:Bind ViewModel.Tracking.PythonText, Mode=OneWay}" Margin="0,10,0,0" />
+                    </StackPanel>
+
+                </Grid>
+            </ScrollViewer>
+
+            <Grid Grid.Row="1" Background="{ThemeResource LayerFillColorDefaultBrush}" Padding="16,12,16,12" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{x:Bind ViewModel.ErrorText, Mode=OneWay}"
+                           Foreground="{ThemeResource SystemFillColorCriticalBrush}" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Visibility="{x:Bind helpers:BarConverters.VisibleIfNotEmpty(ViewModel.ErrorText), Mode=OneWay}" />
+                <Button Grid.Column="1" Content="Revert" Command="{x:Bind ViewModel.RevertCommand}" />
+                <Button Grid.Column="2" Content="Save" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.SaveCommand}" />
+            </Grid>
+        </Grid>
+    </NavigationView>
+</Window>

@@ -1,8 +1,8 @@
-"""The tray app's rich panel data model (-PreviewModel), run under pwsh against the real CLI.
+"""The tray app's rich panel data model (--preview-model), run against the real CLI.
 
-Mirrors test_windows_tray.py's approach: the WinForms rendering itself can't run headless in CI,
+Mirrors test_windows_tray.py's approach: the WinUI rendering itself can't run headless in CI,
 but all of its data (bars, percentages, sync wording, hook detection) comes from plain functions
-that -PreviewModel prints as JSON, so that logic is covered here (skipped without pwsh).
+that --preview-model prints as JSON, so that logic is covered here (skipped if not built).
 """
 
 import json
@@ -13,14 +13,14 @@ import tempfile
 import time
 import unittest
 
-from shells import clean_env, per_shell, run
+from shells import clean_env, find_tray_exe, run
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TRAY = ROOT / "windows" / "Termtime-Tray.ps1"
+TRAY_EXE = find_tray_exe()
 
 
-@per_shell
+@unittest.skipUnless(TRAY_EXE, "Termtime.Tray.exe not built - see shells.find_tray_exe")
 class PanelModel(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -40,8 +40,8 @@ class PanelModel(unittest.TestCase):
 
     def model(self, *extra):
         env = clean_env(TERMTIME_DIR=str(self.data), TERMTIME_CLI=str(self.cli))
-        r = run([self.shell, "-NoProfile", "-NonInteractive", "-File", str(TRAY), "-PreviewModel",
-                 "-ProfilePaths", str(self.no_hook_profile), *extra], env=env, timeout=60)
+        r = run([str(TRAY_EXE), "--preview-model",
+                 "--profile-paths", str(self.no_hook_profile), *extra], env=env, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
@@ -88,8 +88,8 @@ class PanelModel(unittest.TestCase):
 
     def test_period_selects_week_or_month_totals(self):
         self.write_activity()
-        week = self.model("-Period", "week")
-        month = self.model("-Period", "month")
+        week = self.model("--period", "week")
+        month = self.model("--period", "month")
         self.assertEqual(week["period"], "week")
         self.assertEqual(month["period"], "month")
         self.assertEqual(week["totalText"], "0:09")

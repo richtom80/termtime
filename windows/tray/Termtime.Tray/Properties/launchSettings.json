@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "Termtime.Tray (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "Termtime.Tray (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
