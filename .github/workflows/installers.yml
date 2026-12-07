@@ -100,5 +100,9 @@ jobs:
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Termtime ${GITHUB_REF_NAME#v}" --generate-notes \
-            $([ "${{ needs.version.outputs.prerelease }}" = "true" ] && echo --prerelease)
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "Termtime ${GITHUB_REF_NAME#v}" --generate-notes "${flags[@]}"

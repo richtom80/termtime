@@ -7,6 +7,38 @@ A macOS menu bar app (or a Windows tray icon) shows today's total and a per-proj
 
 <img src="app/icon/menubar-preview.png" alt="Menu bar icon, idle and tracking, in light and dark menu bars" width="352">
 
+## Download
+
+Installers for each release are on the [Releases page](https://github.com/richtom80/termtime/releases).
+The current beta is **v1.0.0-beta.1**:
+
+| | Download | Needs |
+| --- | --- | --- |
+| **Mac** | [Termtime-1.0.0-beta.1.dmg](https://github.com/richtom80/termtime/releases/download/v1.0.0-beta.1/Termtime-1.0.0-beta.1.dmg) | macOS 13 or later |
+| **Windows** | [Termtime-1.0.0-beta.1.msi](https://github.com/richtom80/termtime/releases/download/v1.0.0-beta.1/Termtime-1.0.0-beta.1.msi) | Windows 10 or 11 |
+
+**Mac**
+
+1. Open the `.dmg` and drag **Termtime** onto **Applications**.
+2. The beta isn't notarised by Apple yet, so the first time, right-click Termtime and choose **Open**, then **Open** again.
+3. Termtime adds its shell hook to `~/.zshrc` on first launch. Open a new Terminal tab and the menu bar shows your time.
+
+**Windows**
+
+1. Run the `.msi`. It installs for your account only and needs no administrator rights; Python is included.
+2. The beta isn't code-signed yet, so SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**.
+3. Open a new PowerShell or Windows Terminal window and run `termtime`. A tray icon appears with today's total.
+4. To track Command Prompt (cmd.exe) as well, install [Clink](https://chrisant996.github.io/clink/) (`winget install chrisant996.Clink`),
+   then run this once in PowerShell to register it:
+   `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Termtime\windows\install.ps1" -InPlace`
+5. Remove it any time from Settings, Apps. Your time log in `%USERPROFILE%\.termtime` is kept.
+
+If Windows PowerShell says it can't run scripts, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+Both installers are unsigned betas; if you want to check what you downloaded, every build is made by
+[GitHub Actions](https://github.com/richtom80/termtime/actions/workflows/installers.yml) from the tagged source.
+
+Prefer to build it yourself? See [Install](#install) (Mac) and [Windows](#windows).
+
 ## Requirements
 
 - macOS 13 or later (or Windows 10/11, see [Windows](#windows))
