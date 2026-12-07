@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Per-user installer: no administrator rights needed. Built by build-msi.ps1 (WiX 5). -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Termtime" Manufacturer="Termtime" Version="$(Version)"
+           UpgradeCode="6B7D9C52-3E1A-4F0B-9C1D-7A5E2D4F8B13" Scope="perUser" InstallerVersion="500">
+    <SummaryInformation Description="Termtime: time tracking for PowerShell and Command Prompt" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Termtime is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Termtime" />
+      </Directory>
+    </StandardDirectory>
+
+    <!-- Everything staged by build-msi.ps1: bin, python, shell, windows. -->
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(Stage)\**" />
+    </ComponentGroup>
+
+    <!-- `termtime` on the user's PATH -->
+    <Component Id="PathEntry" Directory="INSTALLFOLDER" Guid="B0F0C5A2-5B67-4D61-8E0B-0C7B7C2E9A41">
+      <Environment Id="TermtimePath" Name="PATH" Value="[INSTALLFOLDER]bin" Action="set" Part="last" System="no" Permanent="no" />
+      <RegistryValue Root="HKCU" Key="Software\Termtime" Name="path" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- Tray icon at sign-in -->
+    <StandardDirectory Id="StartupFolder">
+      <Component Id="TrayAtLogin" Guid="2D9A4E7C-8C3B-4E55-A6E1-5F0B9D1C3A77">
+        <Shortcut Id="TrayShortcut" Name="Termtime" Description="Termtime tray icon"
+                  Target="[SystemFolder]WindowsPowerShell\v1.0\powershell.exe"
+                  Arguments="-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File &quot;[INSTALLFOLDER]windows\Termtime-Tray.ps1&quot;"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\Termtime" Name="tray" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <!-- Hook the user's PowerShell profiles (and Clink, if present). The script does the work and is tested separately. -->
+    <CustomAction Id="HookShells" Directory="INSTALLFOLDER" Return="ignore" Execute="immediate"
+      ExeCommand="&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[INSTALLFOLDER]windows\install.ps1&quot; -InPlace" />
+    <CustomAction Id="UnhookShells" Directory="INSTALLFOLDER" Return="ignore" Execute="immediate"
+      ExeCommand="&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[INSTALLFOLDER]windows\install.ps1&quot; -InPlace -Remove" />
+
+    <InstallExecuteSequence>
+      <Custom Action="UnhookShells" Before="InstallValidate" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="HookShells" After="InstallFinalize" Condition="NOT REMOVE" />
+    </InstallExecuteSequence>
+
+    <Feature Id="Main" Title="Termtime" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="PathEntry" />
+      <ComponentRef Id="TrayAtLogin" />
+    </Feature>
+  </Package>
+</Wix>

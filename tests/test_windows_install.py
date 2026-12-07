@@ -73,5 +73,23 @@ class Installer(unittest.TestCase):
         self.assertIn("prompt", kinds)
 
 
+    def test_in_place_hooks_the_shells_without_copying_or_deleting_files(self):
+        stage = self.tmp / "stage"   # what the MSI lays down
+        for rel in ("bin/termtime", "shell/termtime.ps1", "windows/install.ps1", "windows/clink/termtime.lua"):
+            (stage / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, stage / rel)
+        script = stage / "windows" / "install.ps1"
+        base = [self.shell, "-NoProfile", "-NonInteractive", "-File", str(script), "-InPlace",
+                "-ProfilePaths", f"{self.p1},{self.p2}", "-SkipClink", "-SkipTray"]
+        r = run(base, env=clean_env())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(str(stage / "shell" / "termtime.ps1"), self.p1.read_text())
+        self.assertFalse(self.prefix.exists(), "nothing is copied elsewhere")
+        r = run(base + ["-Remove"], env=clean_env())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.p1.read_text().count("# termtime"), 0)
+        self.assertTrue((stage / "bin" / "termtime").exists(), "the MSI, not this script, removes its own files")
+
+
 if __name__ == "__main__":
     unittest.main()
