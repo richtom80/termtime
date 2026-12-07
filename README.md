@@ -39,7 +39,9 @@ Xcode command line tools: run `xcode-select --install` if `python3` asks for it)
 
 ## Install
 
-The menu bar app (needs macOS 13+ and Xcode or the command line tools):
+Download `Termtime-x.y.z.dmg` from the [Releases page](https://github.com/richtom80/termtime/releases) and drag Termtime to Applications
+(it is not notarised, so the first time, right-click it and choose Open). Or build the menu bar app yourself
+(needs macOS 13+ and Xcode or the command line tools):
 
 ```bash
 app/build-app.sh --install     # builds, copies to ~/Applications and opens it
@@ -65,7 +67,10 @@ Termtime also runs on Windows 10 and 11. It tracks **PowerShell** (Windows Power
 **Command Prompt** (cmd.exe) and anything in **Windows Terminal** that runs one of those, and writes the same
 log, so reports, billing rounding, manual time and web sync all work the same way.
 
-Needs Python 3 (`winget install Python.Python.3.12`). Then, from a checkout of this repo:
+The easiest way is the installer from the [Releases page](https://github.com/richtom80/termtime/releases): `Termtime-x.y.z.msi` installs for
+your account only (no administrator rights) and includes its own Python. The installers are not code-signed, so
+SmartScreen may ask you to confirm. Or install from a checkout of this repo, which needs Python 3
+(`winget install Python.Python.3.12`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File windows\install.ps1
@@ -194,3 +199,14 @@ time, and an "adjusted" marker where a person added or changed time. Unassigned 
 What is uploaded: for each stretch of active time, its start, end and the website's project id
 (matched by project name, otherwise "unassigned"), plus a snapshot of non-path settings (idle
 minutes, rounding), and any manual time or adjustments you add, with their notes. Never folder paths, commands or tab names. Deploy notes: `web/DEPLOY.md`.
+
+## Releasing
+
+Installers are built only when a release is tagged, never on ordinary commits:
+
+```bash
+git tag v1.2.3 && git push origin v1.2.3
+```
+
+GitHub Actions then builds the Windows MSI (and installs, runs and removes it on a clean Windows machine as a check)
+and the Mac disk image, and attaches both to a new release.
