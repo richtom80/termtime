@@ -29,10 +29,15 @@ $zip = Join-Path $PSScriptRoot "python-$PythonVersion-embed-amd64.zip"
 if (-not (Test-Path $zip)) {
     Invoke-WebRequest "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip" -OutFile $zip
 }
-Write-Host ("Python zip SHA256: " + (Get-FileHash $zip -Algorithm SHA256).Hash)
+$sha = (Get-FileHash $zip -Algorithm SHA256).Hash
+Write-Host "Python zip SHA256: $sha"
+if ($PythonVersion -eq '3.12.10' -and $sha -ne '4ACBED6DD1C744B0376E3B1CF57CE906F9DC9E95E68824584C8099A63025A3C3') {
+    throw 'The downloaded Python does not match the pinned checksum.'
+}
 Expand-Archive $zip -DestinationPath (Join-Path $stage 'python') -Force
 
-# ICE38/64/91 complain about per-user installs that put files under LocalAppData; that is what we want.
-wix build (Join-Path $PSScriptRoot 'Termtime.wxs') -arch x64 -d "Version=$Version" -d "Stage=$stage" -sice ICE38 -sice ICE64 -sice ICE91 -o $Out
+# -sval: skip WiX's own ICE validation, which objects to per-user installs under LocalAppData (what we want).
+# The CI workflow installs and removes the result on a real machine instead.
+wix build -arch x64 -sval -d "Version=$Version" -d "Stage=$stage" -o $Out (Join-Path $PSScriptRoot 'Termtime.wxs')
 if ($LASTEXITCODE -ne 0) { throw "wix build failed ($LASTEXITCODE)" }
 Write-Host "Built $Out"
