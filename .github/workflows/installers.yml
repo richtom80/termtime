@@ -12,13 +12,17 @@ jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.v.outputs.version }}
+      version: ${{ steps.v.outputs.version }}   # numeric, for the MSI: 1.0.0
+      label: ${{ steps.v.outputs.label }}       # as tagged, for file names: 1.0.0-beta.1
+      prerelease: ${{ steps.v.outputs.prerelease }}
     steps:
       - id: v
         run: |
-          v="${GITHUB_REF#refs/tags/v}"
-          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Release tags look like v1.2.3 (got $GITHUB_REF)"; exit 1; }
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+          label="${GITHUB_REF#refs/tags/v}"
+          [[ "$label" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.]+)?$ ]] || { echo "Release tags look like v1.2.3 or v1.0.0-beta.1 (got $GITHUB_REF)"; exit 1; }
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+          [[ -n "${BASH_REMATCH[2]}" ]] && echo "prerelease=true" >> "$GITHUB_OUTPUT" || echo "prerelease=false" >> "$GITHUB_OUTPUT"
 
   msi:
     needs: version
@@ -29,7 +33,7 @@ jobs:
       - name: Install WiX
         run: dotnet tool install --global wix --version 5.0.2
       - name: Build MSI
-        run: powershell -File windows\installer\build-msi.ps1 -Version "${{ needs.version.outputs.version }}" -Out "$env:RUNNER_TEMP\Termtime-${{ needs.version.outputs.version }}.msi"
+        run: powershell -File windows\installer\build-msi.ps1 -Version "${{ needs.version.outputs.version }}" -Out "$env:RUNNER_TEMP\Termtime-${{ needs.version.outputs.label }}.msi"
       - name: Install it, use it, remove it
         shell: powershell
         run: |
@@ -67,7 +71,7 @@ jobs:
       - name: Make the disk image
         run: |
           set -euo pipefail
-          VERSION="${{ needs.version.outputs.version }}"
+          VERSION="${{ needs.version.outputs.label }}"
           rm -rf dmg && mkdir dmg
           cp -R app/build/Termtime.app dmg/
           ln -s /Applications dmg/Applications
@@ -85,7 +89,7 @@ jobs:
           path: Termtime-*.dmg
 
   release:
-    needs: [msi, dmg]
+    needs: [version, msi, dmg]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -96,4 +100,5 @@ jobs:
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Termtime ${GITHUB_REF_NAME#v}" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Termtime ${GITHUB_REF_NAME#v}" --generate-notes \
+            $([ "${{ needs.version.outputs.prerelease }}" = "true" ] && echo --prerelease)
