@@ -61,6 +61,8 @@
             </div>
         </dl>
 
+        @include('reports.charts')
+
         {{-- Table --}}
         <div class="card overflow-clip">
             <table class="data data-sticky">

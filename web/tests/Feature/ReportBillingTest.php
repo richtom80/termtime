@@ -125,4 +125,22 @@ class ReportBillingTest extends TestCase
         $this->actingAs($this->ind)->get('/reports?range=custom&from=2026-12-01&to=2026-12-01')
             ->assertOk()->assertSee('adjusted');
     }
+
+    public function test_report_page_draws_a_daily_chart_and_a_share_chart(): void
+    {
+        $this->entry();
+
+        $html = $this->actingAs($this->ind)->get('/reports?range=custom&from=2026-12-01&to=2026-12-03')
+            ->assertOk()->assertSee('Time by day')->assertSee('Share of billable time')->getContent();
+
+        $this->assertSame(3, substr_count($html, 'data-day='));          // one column per day, empty days included
+        $this->assertStringContainsString('Website', $html);             // the share legend names the project
+        $this->assertStringContainsString('2026-12-01: 0:30 billable', $html);
+    }
+
+    public function test_charts_handle_a_range_with_no_time(): void
+    {
+        $this->actingAs($this->ind)->get('/reports?range=custom&from=2026-11-01&to=2026-11-02')
+            ->assertOk()->assertSee('Time by day')->assertSee('No time to chart');
+    }
 }

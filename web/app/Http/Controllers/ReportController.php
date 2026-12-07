@@ -37,6 +37,8 @@ class ReportController extends Controller
             'data' => $data,
             'total' => array_sum(array_column($data, 'seconds')),
             'totals' => $this->totals($data),
+            'daily' => $report->byDay($range),
+            'share' => $this->share($view === 'days' ? $report->byProject($range) : $data, $view === 'days' ? 'projects' : $view),
             'views' => array_filter(self::VIEWS, fn ($v) => $v !== 'people' || Gate::allows('view-people')),
             'query' => $request->only(['range', 'from', 'to']),
             'ranges' => self::RANGES,
@@ -63,6 +65,30 @@ class ReportController extends Controller
             }
             fclose($out);
         }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /**
+     * The biggest six by billable time, with the rest folded into "Other", for the share chart.
+     *
+     * @param  list<array<string, mixed>>  $rows  rows of byProject, byClient or byPerson
+     * @return list<array{name: string, seconds: int}>
+     */
+    private function share(array $rows, string $by): array
+    {
+        $named = array_map(fn ($r) => [
+            'name' => match ($by) {
+                'clients' => $r['client']?->name ?? '(no client)',
+                'people' => $r['user']->name,
+                default => $r['project']?->name ?? '(unassigned)',
+            },
+            'seconds' => $r['seconds'],
+        ], $rows);
+        usort($named, fn ($a, $b) => $b['seconds'] <=> $a['seconds']);
+
+        $top = array_slice($named, 0, 6);
+        $other = array_sum(array_column(array_slice($named, 6), 'seconds'));
+
+        return $other > 0 ? [...$top, ['name' => 'Other', 'seconds' => $other]] : $top;
     }
 
     /**
