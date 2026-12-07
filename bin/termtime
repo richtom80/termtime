@@ -121,7 +121,13 @@ def load_settings(path: Path = CONFIG_PATH) -> Settings:
 
 
 class Mapper:
-    """Maps a folder to a project name, caching the answer per folder."""
+    """Maps a folder to a project name, caching the answer per folder.
+
+    Paths are compared case-insensitively (macOS and Windows folders are) and with the platform's
+    separator, so the same [projects] list works for C:\\Code\\acme and /Users/me/Code/acme.
+    """
+
+    P = os.path  # the path flavour; tests swap in ntpath to check Windows behaviour on any OS
 
     def __init__(self, settings: Settings):
         self.s = settings
@@ -132,18 +138,27 @@ class Mapper:
             self.cache[folder] = self._resolve(folder)
         return self.cache[folder]
 
+    def _key(self, path: str) -> str:
+        return self.P.normcase(self.P.normpath(path)).lower()
+
     def _resolve(self, folder: str) -> str:
-        f = os.path.normpath(folder)
-        fl = f.lower()  # macOS folders are usually case-insensitive
+        P = self.P
+        sep = P.sep
+        f = P.normpath(folder)
+        fl = self._key(f)
         for pattern, name in self.s.projects:
-            pl = pattern.lower()
+            pl = self._key(pattern)
             if any(c in pattern for c in "*?["):
                 # A glob matches the folder itself or any parent of it.
-                parts = Path(f).parts
-                for i in range(len(parts), 0, -1):
-                    if fnmatch.fnmatch(str(Path(*parts[:i])).lower(), pl):
+                cur = fl
+                while True:
+                    if fnmatch.fnmatchcase(cur, pl):
                         return name
-            elif fl == pl or fl.startswith(pl.rstrip("/") + "/"):
+                    parent = P.dirname(cur)
+                    if parent == cur:
+                        break
+                    cur = parent
+            elif fl == pl or fl.startswith(pl.rstrip(sep) + sep):
                 return name
         if self.s.auto == "git":
             root = git_root(f)
@@ -151,9 +166,9 @@ class Mapper:
                 return os.path.basename(root)
         if self.s.auto in ("git", "roots"):
             for r in self.s.roots:
-                rl = r.lower().rstrip("/") + "/"
+                rl = self._key(r).rstrip(sep) + sep
                 if fl.startswith(rl):
-                    return Path(f).parts[len(Path(r).parts)]
+                    return f[len(rl):].split(sep)[0]
         return UNASSIGNED
 
 
@@ -310,7 +325,7 @@ def log_ping(folder: str, path: Path = LOG_PATH, now: int | None = None) -> bool
     folder = folder.replace("\t", " ").replace("\n", " ")
     stamp = path.with_name(path.name + ".ping")
     try:
-        last_t, _, last_folder = stamp.read_text().partition("\t")
+        last_t, _, last_folder = stamp.read_text(encoding="utf-8").partition("\t")
         if last_folder == folder and now - int(last_t) < PING_THROTTLE:
             return False
     except (OSError, ValueError):
@@ -318,7 +333,7 @@ def log_ping(folder: str, path: Path = LOG_PATH, now: int | None = None) -> bool
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(f"{now}\tagent\tagent\t{folder}\n")
-    stamp.write_text(f"{now}\t{folder}")
+    stamp.write_text(f"{now}\t{folder}", encoding="utf-8")
     return True
 
 
@@ -419,7 +434,7 @@ def undo_entry(path: Path, uuid_prefix: str, note: str, now: int) -> dict:
 def read_sent(directory: Path | None = None) -> dict:
     """{uuid: 'accepted' | 'duplicate' | 'rejected: reason'} for entries the server has answered."""
     try:
-        data = json.loads(((directory or DATA_DIR) / LEDGER_SENT_FILE).read_text())
+        data = json.loads(((directory or DATA_DIR) / LEDGER_SENT_FILE).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -536,7 +551,7 @@ def cmd_csv(args, settings):
     first, last = resolve_range(args)
     start, end = day_start(first), day_start(last + timedelta(days=1))
     by_day, _, _ = tally(read_events(LOG_PATH, start, end), settings, start, end, ledger=read_effective_ledger())
-    out = open(args.output, "w", newline="") if args.output else sys.stdout
+    out = open(args.output, "w", newline="", encoding="utf-8") if args.output else sys.stdout
     w = csv.writer(out)
     w.writerow(["date", "project", "hours", "minutes"])
     for (d, p), s in sorted(by_day.items(), key=lambda kv: (kv[0][0], kv[0][1].lower())):
@@ -566,7 +581,8 @@ def cmd_status(args, settings):
     here = mapper(os.getcwd())
     print(f"This folder counts toward: {here}")
     if not LOG_PATH.exists():
-        print(f"No log at {LOG_PATH} yet: is termtime.zsh sourced in ~/.zshrc?")
+        print(f"No log at {LOG_PATH} yet: is the shell hook installed? "
+              + ("Run windows\\install.ps1, then open a new terminal." if os.name == "nt" else "(termtime.zsh sourced in ~/.zshrc)"))
         return
     if not by_day:
         print("No activity recorded today.")
@@ -667,7 +683,7 @@ def write_config(d: dict, path: Path = CONFIG_PATH):
             lines.append(f"{folder} = {name}")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text("\n".join(lines) + "\n")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
     tmp.replace(path)
 
 
@@ -683,7 +699,7 @@ def cmd_config(args, settings):
         return
     if not CONFIG_PATH.exists():
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        CONFIG_PATH.write_text(STARTER_CONFIG)
+        CONFIG_PATH.write_text(STARTER_CONFIG, encoding="utf-8")
         print(f"Created {CONFIG_PATH}")
     else:
         print(CONFIG_PATH)
@@ -798,14 +814,14 @@ def save_credentials(server: str, token: str, directory: Path = DATA_DIR) -> Non
     os.chmod(directory, 0o700)
     path = directory / SERVER_FILE
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump({"server": server.rstrip("/"), "token": token}, fh)
     os.chmod(path, 0o600)
 
 
 def load_credentials(directory: Path = DATA_DIR):
     try:
-        d = json.loads((directory / SERVER_FILE).read_text())
+        d = json.loads((directory / SERVER_FILE).read_text(encoding="utf-8"))
         return d["server"], d["token"]
     except (OSError, ValueError, KeyError):
         return None
@@ -821,7 +837,7 @@ def clear_credentials(directory: Path = DATA_DIR) -> None:
 
 def _read_state(path: Path) -> int:
     try:
-        return int(json.loads(path.read_text()).get("uploaded_through", 0))
+        return int(json.loads(path.read_text(encoding="utf-8")).get("uploaded_through", 0))
     except (OSError, ValueError):
         return 0
 
@@ -829,7 +845,7 @@ def _read_state(path: Path) -> int:
 def _write_state(path: Path, uploaded_through: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"uploaded_through": uploaded_through}))
+    tmp.write_text(json.dumps({"uploaded_through": uploaded_through}), encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -837,7 +853,7 @@ def _write_sent(directory: Path, sent: dict) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / LEDGER_SENT_FILE
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(sent))
+    tmp.write_text(json.dumps(sent), encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -945,7 +961,7 @@ def write_sync_status(directory: Path, result: dict, now: int | None = None) -> 
     now = int(datetime.now().timestamp()) if now is None else now
     path = directory / SYNC_STATUS_FILE
     try:
-        previous = json.loads(path.read_text())
+        previous = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         previous = {}
     status = {
@@ -955,7 +971,7 @@ def write_sync_status(directory: Path, result: dict, now: int | None = None) -> 
     }
     directory.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(status))
+    tmp.write_text(json.dumps(status), encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -963,7 +979,7 @@ def account_info(directory: Path = DATA_DIR) -> dict:
     """What the menu bar app shows about the web account. Never includes the token."""
     creds = load_credentials(directory)
     try:
-        status = json.loads((directory / SYNC_STATUS_FILE).read_text()) if creds else {}
+        status = json.loads((directory / SYNC_STATUS_FILE).read_text(encoding="utf-8")) if creds else {}
     except (OSError, ValueError):
         status = {}
     return {
@@ -1108,6 +1124,10 @@ def build_parser():
 
 
 def main(argv=None):
+    if os.name == "nt":  # the Windows console defaults to a legacy code page
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
     settings = load_settings()
     handler = {
