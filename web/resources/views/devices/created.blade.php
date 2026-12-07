@@ -1,11 +1,11 @@
 <x-app-layout>
-    <x-slot name="header"><h2 class="font-semibold text-xl text-gray-800">{{ __('Device added') }}: {{ $device->name }}</h2></x-slot>
-    <div class="py-8 max-w-3xl mx-auto sm:px-6 lg:px-8">
-        <div class="bg-white p-4 shadow sm:rounded-lg space-y-3">
-            <p class="text-red-700 font-medium">Copy this now. It will not be shown again.</p>
-            <p>Run this in Terminal on that Mac:</p>
-            <pre class="bg-gray-100 p-3 rounded overflow-x-auto text-sm">termtime login --server {{ config('app.url') }} --token {{ $token }}</pre>
-            <a href="{{ route('devices.index') }}" class="text-indigo-600">Back to devices</a>
+    <x-slot name="header">{{ __('Device added') }} <span class="ml-1 font-normal text-mute">{{ $device->name }}</span></x-slot>
+    <div class="max-w-3xl">
+        <div class="card space-y-3 p-5">
+            <p class="flash-err">Copy this now. The token is shown once and cannot be recovered.</p>
+            <p class="text-mute">Run this in Terminal on that Mac:</p>
+            <pre class="overflow-x-auto rounded-md border border-line bg-canvas p-3 text-sm"><span class="text-faint select-none">$ </span>termtime login --server {{ config('app.url') }} --token {{ $token }}</pre>
+            <a href="{{ route('devices.index') }}" class="btn">Back to devices</a>
         </div>
     </div>
 </x-app-layout>

@@ -1,20 +1,20 @@
 <x-app-layout>
-    <x-slot name="header"><h2 class="font-semibold text-xl text-gray-800">{{ __('Clients') }}</h2></x-slot>
-    <div class="py-8 max-w-4xl mx-auto sm:px-6 lg:px-8 space-y-8">
-        @if (session('status'))<p class="text-green-700">{{ session('status') }}</p>@endif
-        @if ($errors->any())<p class="text-red-700">{{ $errors->first() }}</p>@endif
-        <form method="POST" action="{{ route('admin.clients.store') }}" class="bg-white p-4 shadow sm:rounded-lg flex gap-3">
+    <x-slot name="header">{{ __('Clients') }} <span class="ml-1 font-normal text-mute num">{{ count($clients) }}</span></x-slot>
+    <div class="max-w-4xl space-y-4">
+        @if (session('status'))<p class="flash-ok">{{ session('status') }}</p>@endif
+        @if ($errors->any())<p class="flash-err">{{ $errors->first() }}</p>@endif
+        <form method="POST" action="{{ route('admin.clients.store') }}" class="card flex gap-3 p-4">
             @csrf
-            <input name="name" placeholder="Client name" required class="border-gray-300 rounded-md flex-1">
+            <input name="name" placeholder="Client name" required class="flex-1" aria-label="Client name">
             <x-primary-button>{{ __('Add client') }}</x-primary-button>
         </form>
-        <div class="bg-white shadow sm:rounded-lg divide-y">
+        <div class="card divide-y divide-line/60">
             @foreach ($clients as $c)
-                <form method="POST" action="{{ route('admin.clients.update', $c) }}" class="p-3 flex gap-3 items-center">
+                <form method="POST" action="{{ route('admin.clients.update', $c) }}" class="flex items-center gap-3 p-3">
                     @csrf @method('PATCH')
-                    <input name="name" value="{{ $c->name }}" class="border-gray-300 rounded-md flex-1">
-                    <span class="text-sm text-gray-500">{{ $c->projects_count }} projects</span>
-                    <select name="archived" class="border-gray-300 rounded-md">
+                    <input name="name" value="{{ $c->name }}" class="flex-1" aria-label="Client name">
+                    <span class="num whitespace-nowrap text-xs text-mute">{{ $c->projects_count }} {{ Str::plural('project', $c->projects_count) }}</span>
+                    <select name="archived" class="!w-32" aria-label="Status">
                         <option value="0" @selected(! $c->archived_at)>Active</option>
                         <option value="1" @selected($c->archived_at)>Archived</option>
                     </select>

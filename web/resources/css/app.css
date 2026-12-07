@@ -1,3 +1,130 @@
+@import '@fontsource/ibm-plex-sans/latin-400.css';
+@import '@fontsource/ibm-plex-sans/latin-500.css';
+@import '@fontsource/ibm-plex-sans/latin-600.css';
+@import '@fontsource/ibm-plex-mono/latin-400.css';
+@import '@fontsource/ibm-plex-mono/latin-500.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/*
+ * Termtime design tokens. The app's icon is a dark terminal with a green prompt and an amber clock:
+ * green means time Termtime recorded (and the main action), amber means a person changed it.
+ * Colours are space-separated RGB so Tailwind can apply opacity.
+ */
+:root {
+    color-scheme: light;
+    --c-canvas: 245 246 248;
+    --c-side: 238 240 243;
+    --c-surface: 255 255 255;
+    --c-raised: 248 249 251;
+    --c-line: 225 228 234;
+    --c-ink: 22 25 34;
+    --c-mute: 92 100 119;
+    --c-faint: 144 151 168;
+    --c-prompt: 52 208 138;      /* fills */
+    --c-prompt-ink: 12 124 77;   /* text/icons on the page */
+    --c-clock: 255 176 46;
+    --c-clock-ink: 168 96 6;
+    --c-danger: 194 59 71;
+}
+
+[data-theme='dark'] {
+    color-scheme: dark;
+    --c-canvas: 16 18 24;
+    --c-side: 12 14 19;
+    --c-surface: 22 25 34;
+    --c-raised: 29 33 44;
+    --c-line: 38 43 56;
+    --c-ink: 231 233 239;
+    --c-mute: 141 148 167;
+    --c-faint: 90 97 116;
+    --c-prompt: 94 226 160;
+    --c-prompt-ink: 94 226 160;
+    --c-clock: 255 176 46;
+    --c-clock-ink: 255 176 46;
+    --c-danger: 242 112 122;
+}
+
+@layer base {
+    html { font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif; }
+    body { @apply bg-canvas text-ink text-base antialiased; font-feature-settings: 'ss01' 0; }
+    ::selection { background: rgb(var(--c-prompt) / 0.3); }
+    :focus-visible { outline: 2px solid rgb(var(--c-prompt)); outline-offset: 1px; }
+
+    /* Form controls, so every input on every page picks up the theme (the forms plugin resets them). */
+    input:not([type]), [type='text'], [type='email'], [type='password'], [type='date'], [type='number'], [type='search'], select, textarea {
+        @apply h-8 w-full rounded-md border border-line bg-surface px-2.5 py-0 text-base text-ink shadow-none placeholder:text-faint;
+    }
+    textarea { @apply h-auto py-1.5; }
+    input:not([type]):focus, [type='text']:focus, [type='email']:focus, [type='password']:focus, [type='date']:focus, [type='number']:focus,
+    [type='search']:focus, select:focus, textarea:focus {
+        @apply border-prompt outline-none ring-0;
+        box-shadow: 0 0 0 3px rgb(var(--c-prompt) / 0.18);
+    }
+    select { @apply pr-8; }
+    [type='checkbox'], [type='radio'] {
+        @apply h-4 w-4 rounded border-line bg-surface text-prompt shadow-none;
+    }
+    [type='checkbox']:focus { box-shadow: 0 0 0 3px rgb(var(--c-prompt) / 0.18); @apply ring-0 ring-offset-0; }
+    [type='checkbox']:checked { background-color: rgb(var(--c-prompt)); border-color: rgb(var(--c-prompt)); }
+    pre, code { @apply font-mono; }
+}
+
+@layer components {
+    /* Buttons */
+    .btn {
+        @apply inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-line bg-surface px-3 text-sm font-medium text-ink transition-colors hover:bg-raised disabled:opacity-40;
+    }
+    .btn-primary {
+        @apply border-transparent bg-prompt text-[#0b1a12] hover:brightness-95;
+    }
+    .btn-danger { @apply border-danger/40 text-danger hover:bg-danger/10; }
+    .btn-quiet { @apply border-transparent bg-transparent text-mute hover:bg-raised hover:text-ink; }
+
+    /* Surfaces */
+    .card { @apply rounded-lg border border-line bg-surface; }
+    .card-pad { @apply p-4; }
+
+    /* Dense data tables */
+    .data { @apply w-full text-sm; }
+    .data thead th {
+        @apply border-b border-line bg-surface px-3 py-2 text-left text-xs font-medium text-mute;
+    }
+    /* Header stays under the top bar while a long table scrolls (only where the table never scrolls sideways). */
+    .data-sticky thead th { @apply sticky top-12 z-10; }
+    .data tbody tr { @apply border-b border-line/60 last:border-0 hover:bg-raised/70; }
+    .data td { @apply h-9 px-3 py-1; }
+    .num { @apply font-mono tabular-nums; font-feature-settings: 'zero' 0; }
+    .data .num, .data th.num { @apply text-right; }
+
+    /* Segmented control (ranges, views) */
+    .seg { @apply inline-flex max-w-full items-center overflow-x-auto rounded-md border border-line bg-surface p-0.5; }
+    .seg a, .seg button {
+        @apply rounded px-2.5 py-1 text-sm text-mute transition-colors hover:text-ink;
+    }
+    .seg .on { @apply bg-raised text-ink font-medium; box-shadow: inset 0 0 0 1px rgb(var(--c-line)); }
+
+    /* Small status labels */
+    .chip { @apply inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium; }
+    .chip-clock { @apply bg-clock/15 text-clock-ink; }
+    .chip-prompt { @apply bg-prompt/15 text-prompt-ink; }
+    .chip-mute { @apply bg-mute/15 text-mute; }
+    .chip-danger { @apply bg-danger/15 text-danger; }
+
+    .field-label { @apply mb-1 block text-xs font-medium text-mute; }
+    .flash-ok { @apply rounded-md border border-prompt/30 bg-prompt/10 px-3 py-2 text-sm text-prompt-ink; }
+    .flash-err { @apply rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger; }
+
+    /* Recorded / adjusted / rounded time bar: the one place this UI gets expressive. */
+    .tbar { @apply flex h-2 w-full overflow-hidden rounded-full bg-raised; }
+    .tbar > i { @apply block h-full; }
+    .tbar .rec { background: rgb(var(--c-prompt)); }
+    .tbar .adj { background: rgb(var(--c-clock)); }
+    .tbar .rnd {
+        background: repeating-linear-gradient(135deg, rgb(var(--c-faint) / 0.55) 0 2px, transparent 2px 4px);
+    }
+}
+
+[x-cloak] { display: none !important; }

@@ -1,6 +1,6 @@
 <x-guest-layout>
-    <h1 class="text-xl font-semibold text-gray-800">Welcome to Termtime</h1>
-    <p class="mt-1 mb-4 text-sm text-gray-600">Create the first account. It becomes the administrator who adds everyone else, clients and projects. This page disappears once it's done.</p>
+    <h1 class="text-xl font-medium text-ink">Welcome to Termtime</h1>
+    <p class="mt-1 mb-4 text-sm text-mute">Create the first account. It becomes the administrator who adds everyone else, clients and projects. This page disappears once it's done.</p>
 
     <form method="POST" action="{{ route('setup.store') }}">
         @csrf

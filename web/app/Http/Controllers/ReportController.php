@@ -36,6 +36,7 @@ class ReportController extends Controller
             'error' => $error,
             'data' => $data,
             'total' => array_sum(array_column($data, 'seconds')),
+            'totals' => $this->totals($data),
             'views' => array_filter(self::VIEWS, fn ($v) => $v !== 'people' || Gate::allows('view-people')),
             'query' => $request->only(['range', 'from', 'to']),
             'ranges' => self::RANGES,
@@ -62,6 +63,23 @@ class ReportController extends Controller
             }
             fclose($out);
         }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /**
+     * @param  list<array{seconds: int, real_seconds: int, ledger_seconds: int}>  $data
+     * @return array{billable: int, real: int, ledger: int, rounding: int}
+     */
+    private function totals(array $data): array
+    {
+        $billable = array_sum(array_column($data, 'seconds'));
+        $real = array_sum(array_column($data, 'real_seconds'));
+
+        return [
+            'billable' => $billable,
+            'real' => $real,
+            'ledger' => array_sum(array_column($data, 'ledger_seconds')),
+            'rounding' => $billable - $real,
+        ];
     }
 
     /** @return array{0: DateRange, 1: ?string} */
