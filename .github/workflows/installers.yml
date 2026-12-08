@@ -30,6 +30,23 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Ensure MSVC C++ tools are present (needed for the tray app's Native AOT publish)
+        shell: powershell
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vcPath = if (Test-Path $vswhere) {
+              & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          } else { $null }
+          if (-not $vcPath) {
+              Write-Host 'MSVC C++ Desktop workload not found - installing it'
+              choco install visualstudio2022buildtools --package-parameters "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" -y --no-progress
+              if ($LASTEXITCODE -ne 0) { throw "installing the VC++ workload failed ($LASTEXITCODE)" }
+          } else {
+              Write-Host "MSVC C++ tools already present at $vcPath"
+          }
       - name: Install WiX
         run: dotnet tool install --global wix --version 5.0.2
       - name: Build MSI
@@ -42,7 +59,7 @@ jobs:
           $p = Start-Process msiexec -ArgumentList "/i `"$($msi.FullName)`" /qn /l*v `"$env:RUNNER_TEMP\install.log`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 60; throw "install failed: $($p.ExitCode)" }
           Start-Sleep -Seconds 8   # the shell-hooking step runs just after the installer finishes
-          foreach ($f in 'bin\termtime', 'bin\termtime.cmd', 'python\python.exe', 'shell\termtime.ps1', 'windows\Termtime-Tray.ps1') {
+          foreach ($f in 'bin\termtime', 'bin\termtime.cmd', 'python\python.exe', 'shell\termtime.ps1', 'windows\tray\Termtime.Tray.exe', 'windows\tray\Microsoft.WindowsAppRuntime.Bootstrap.dll') {
               if (-not (Test-Path (Join-Path $dir $f))) { throw "missing $f" }
           }
           $out = & (Join-Path $dir 'bin\termtime.cmd') config
@@ -51,10 +68,13 @@ jobs:
           $profile5 = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\profile.ps1'
           if (-not (Select-String -Path $profile5 -Pattern '# termtime' -Quiet)) { throw 'profile was not hooked' }
           if ((Get-ItemProperty 'HKCU:\Environment').Path -notlike '*Programs\Termtime\bin*') { throw 'not on PATH' }
+          if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Termtime -notlike '*Termtime.Tray.exe') { throw 'tray not registered to start at sign-in' }
+          Get-Process -Name 'Termtime.Tray' -ErrorAction SilentlyContinue | Stop-Process -Force
           $p = Start-Process msiexec -ArgumentList "/x `"$($msi.FullName)`" /qn /l*v `"$env:RUNNER_TEMP\remove.log`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "remove failed: $($p.ExitCode)" }
           if (Test-Path $dir) { throw 'files left behind' }
           if ((Test-Path $profile5) -and (Select-String -Path $profile5 -Pattern '# termtime' -Quiet)) { throw 'profile line left behind' }
+          if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).Termtime) { throw 'Run-key entry left behind' }
       - uses: actions/upload-artifact@v4
         with:
           name: Termtime-msi

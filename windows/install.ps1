@@ -23,7 +23,6 @@ $src = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 if ($InPlace) { $Prefix = $src }
 $onWindows = $env:OS -eq 'Windows_NT'
 $marker = '# termtime'
-$startup = if ($onWindows) { Join-Path ([Environment]::GetFolderPath('Startup')) 'Termtime.lnk' } else { $null }
 
 function Get-ProfileFiles {
     if ($ProfilePaths) { return @($ProfilePaths | ForEach-Object { $_ -split ',' } | Where-Object { $_ }) }   # -File passes a list as one string
@@ -43,9 +42,21 @@ function Remove-ProfileLine([string]$Path) {
 
 function Stop-Tray {
     if (-not $onWindows) { return }
-    Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like '*Termtime-Tray.ps1*' } |
-        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Get-Process -Name 'Termtime.Tray' -ErrorAction SilentlyContinue |
+        ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+}
+
+function Find-TrayExe {
+    # The most recently built Termtime.Tray.exe under windows\tray (any configuration/RID),
+    # same convention as tests/shells.py's find_tray_exe - a plain `dotnet publish` or
+    # `dotnet build` output both work. Returns $null if it hasn't been built yet. Skips
+    # bin\**\native\Termtime.Tray.exe: that is `dotnet publish`'s raw AOT-linker intermediate
+    # output, sitting bare (no sibling WinAppSDK DLLs) with a mtime that can be newer than the
+    # real publish folder's copy.
+    $candidates = Get-ChildItem (Join-Path $src 'windows\tray') -Recurse -Filter 'Termtime.Tray.exe' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Directory.Name -ne 'native' }
+    if (-not $candidates) { return $null }
+    ($candidates | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 }
 
 function Set-UserPath([string]$Dir, [bool]$Add) {
@@ -59,9 +70,9 @@ function Set-UserPath([string]$Dir, [bool]$Add) {
 if ($Remove) {
     foreach ($p in Get-ProfileFiles) { Remove-ProfileLine $p }
     Stop-Tray
+    if ($onWindows) { Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Termtime' -ErrorAction SilentlyContinue }
     if (-not $InPlace) {
         Set-UserPath (Join-Path $Prefix 'bin') $false
-        if ($startup -and (Test-Path $startup)) { Remove-Item $startup -Force }
     }
     if ($onWindows -and (Get-Command clink -ErrorAction SilentlyContinue)) { try { & clink uninstallscripts (Join-Path $Prefix 'windows\clink') | Out-Null } catch { } }
     if (-not $InPlace -and (Test-Path $Prefix)) { Remove-Item $Prefix -Recurse -Force }
@@ -71,14 +82,21 @@ if ($Remove) {
 
 # 1. Files
 if (-not $InPlace) {
-foreach ($d in 'bin', 'shell', 'windows\clink') { New-Item -ItemType Directory -Force -Path (Join-Path $Prefix $d) | Out-Null }
+foreach ($d in 'bin', 'shell', 'windows\clink', 'windows\tray') { New-Item -ItemType Directory -Force -Path (Join-Path $Prefix $d) | Out-Null }
 Copy-Item (Join-Path $src 'bin\termtime') (Join-Path $Prefix 'bin\termtime') -Force
 Copy-Item (Join-Path $src 'windows\termtime.cmd') (Join-Path $Prefix 'bin\termtime.cmd') -Force
 Copy-Item (Join-Path $src 'shell\termtime.ps1') (Join-Path $Prefix 'shell\termtime.ps1') -Force
-Copy-Item (Join-Path $src 'windows\Termtime-Tray.ps1') (Join-Path $Prefix 'windows\Termtime-Tray.ps1') -Force
 Copy-Item (Join-Path $src 'windows\termtime.cmd') (Join-Path $Prefix 'windows\termtime.cmd') -Force
 Copy-Item (Join-Path $src 'windows\clink\termtime.lua') (Join-Path $Prefix 'windows\clink\termtime.lua') -Force
 Copy-Item (Join-Path $src 'app\icon\preview.png') (Join-Path $Prefix 'windows\icon.png') -Force
+$trayExe = Find-TrayExe
+if ($trayExe) {
+    Copy-Item (Join-Path (Split-Path -Parent $trayExe) '*') (Join-Path $Prefix 'windows\tray') -Recurse -Force
+} else {
+    Write-Warning 'Termtime.Tray.exe has not been built - no tray icon this time. Build it with:'
+    Write-Warning '  dotnet publish windows\tray\Termtime.Tray -c Release --self-contained -p:PublishAot=true -p:WindowsPackageType=None'
+    Write-Warning 'then run this installer again.'
+}
 }
 
 # 2. The command on PATH (new terminals pick it up)
@@ -120,21 +138,19 @@ if (-not $SkipClink) {
     }
 }
 
-# 6. Tray icon, started at sign-in
+# 6. Tray icon, started at sign-in (an HKCU Run-key entry - the same mechanism the tray app's
+#    own Settings > General > "Start Termtime when I sign in" toggle uses, so there is exactly
+#    one on/off switch instead of two disagreeing with each other).
 if (-not $SkipTray -and $onWindows) {
     Stop-Tray   # so an update replaces the running icon
-    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $tray = Join-Path $Prefix 'windows\Termtime-Tray.ps1'
-    $args = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$tray`""
-    if (-not $InPlace) {   # the MSI owns its own start-up shortcut
-        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($startup)
-        $lnk.TargetPath = $ps
-        $lnk.Arguments = $args
-        $lnk.WindowStyle = 7
-        $lnk.Description = 'Termtime'
-        $lnk.Save()
+    $trayExe = Join-Path $Prefix 'windows\tray\Termtime.Tray.exe'
+    if (Test-Path $trayExe) {
+        if (-not $InPlace) {   # the MSI owns its own Run-key entry
+            New-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Force | Out-Null
+            Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Termtime' -Value $trayExe
+        }
+        Start-Process $trayExe
     }
-    Start-Process $ps -ArgumentList $args -WindowStyle Hidden
 }
 
 # 7. A starter settings file, if Python is available

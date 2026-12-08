@@ -19,9 +19,12 @@ def find_tray_exe():
     """The built Termtime.Tray.exe under windows/tray, preferring the most recently built one
     (Debug or Release, any platform/RID). Build it first:
         dotnet build windows/tray/Termtime.Tray -p:Platform=x64
-    Returns None if it hasn't been built yet."""
+    Returns None if it hasn't been built yet. Skips bin/**/native/Termtime.Tray.exe: that is
+    `dotnet publish`'s raw AOT-linker intermediate output, sitting bare (no sibling WinAppSDK
+    DLLs) with a mtime that can be newer than the real publish folder's copy."""
     root = Path(__file__).resolve().parent.parent
-    candidates = list((root / "windows" / "tray" / "Termtime.Tray" / "bin").glob("**/Termtime.Tray.exe"))
+    candidates = [p for p in (root / "windows" / "tray" / "Termtime.Tray" / "bin").glob("**/Termtime.Tray.exe")
+                  if p.parent.name != "native"]
     return max(candidates, key=lambda p: p.stat().st_mtime) if candidates else None
 
 

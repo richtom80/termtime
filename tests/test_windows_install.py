@@ -32,7 +32,7 @@ class Installer(unittest.TestCase):
     def test_copies_the_files_and_hooks_the_profiles(self):
         r = self.run_install()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for f in ("bin/termtime", "bin/termtime.cmd", "shell/termtime.ps1", "windows/Termtime-Tray.ps1", "windows/clink/termtime.lua", "windows/icon.png"):
+        for f in ("bin/termtime", "bin/termtime.cmd", "shell/termtime.ps1", "windows/clink/termtime.lua", "windows/icon.png"):
             self.assertTrue((self.prefix / f).exists(), f)
         for p in (self.p1, self.p2):
             text = p.read_text()

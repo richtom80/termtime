@@ -108,6 +108,15 @@ SmartScreen may ask you to confirm. Or install from a checkout of this repo, whi
 powershell -ExecutionPolicy Bypass -File windows\install.ps1
 ```
 
+That gets you the `termtime` command and the shell hooks. The tray icon (`windows/tray/Termtime.Tray`) is a
+compiled WinUI 3 app, so to also get a tray icon from a checkout, build it first (needs the .NET SDK and Visual
+Studio's "Desktop development with C++" workload, for its Native AOT build) and then run the installer:
+
+```powershell
+dotnet publish windows\tray\Termtime.Tray -c Release --self-contained -p:PublishAot=true -p:WindowsPackageType=None
+powershell -ExecutionPolicy Bypass -File windows\install.ps1
+```
+
 The installer copies Termtime to `%USERPROFILE%\.termtime\app`, puts the `termtime` command on your PATH, adds one
 line to the end of your PowerShell profile (a copy of the original is kept as `profile.ps1.termtime-backup`),
 and starts a tray icon at sign-in. Open a new terminal window to start tracking. Remove it all with
