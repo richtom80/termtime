@@ -10,12 +10,12 @@ A macOS menu bar app (or a Windows tray icon) shows today's total and a per-proj
 ## Download
 
 Installers for each release are on the [Releases page](https://github.com/richtom80/termtime/releases).
-The current beta is **v1.0.0-beta.1**:
+The current beta is **v1.0.0-beta.3**:
 
 | | Download | Needs |
 | --- | --- | --- |
-| **Mac** | [Termtime-1.0.0-beta.1.dmg](https://github.com/richtom80/termtime/releases/download/v1.0.0-beta.1/Termtime-1.0.0-beta.1.dmg) | macOS 13 or later |
-| **Windows** | [Termtime-1.0.0-beta.1.msi](https://github.com/richtom80/termtime/releases/download/v1.0.0-beta.1/Termtime-1.0.0-beta.1.msi) | Windows 10 or 11 |
+| **Mac** | [Termtime-1.0.0-beta.3.dmg](https://github.com/richtom80/termtime/releases/download/v1.0.0-beta.3/Termtime-1.0.0-beta.3.dmg) | macOS 13 or later |
+| **Windows** | [Termtime-1.0.0-beta.3.msi](https://github.com/richtom80/termtime/releases/download/v1.0.0-beta.3/Termtime-1.0.0-beta.3.msi) | Windows 10 or 11 |
 
 **Mac**
 
