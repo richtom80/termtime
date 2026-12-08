@@ -1,0 +1,36 @@
+name: CodeQL
+# Fast, no-build languages (plus C#, which CodeQL can extract without actually building the
+# WinUI app) run on every push to main so they never slow that down. Swift needs a real build
+# trace to analyze and is comparatively slow, so it only runs as part of a release (see the
+# codeql-swift job in installers.yml) or on the weekly schedule below as a safety net.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, csharp, javascript-typescript, python]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"

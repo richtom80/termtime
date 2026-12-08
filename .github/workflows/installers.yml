@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  security-events: write
 
 jobs:
   version:
@@ -115,6 +116,23 @@ jobs:
         with:
           name: Termtime-dmg
           path: Termtime-*.dmg
+
+  codeql-swift:
+    # Swift needs a real build trace to analyze, so it's comparatively slow (see codeql.yml,
+    # which covers the other languages on every push to main). Held for release time instead.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: swift
+          build-mode: manual
+      - run: swift build -c release
+        working-directory: app
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:swift"
 
   release:
     needs: [version, msi, dmg]
