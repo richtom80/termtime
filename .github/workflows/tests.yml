@@ -18,3 +18,10 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -u -m unittest discover -s tests -v
+      - uses: actions/setup-dotnet@v4
+        if: matrix.os == 'windows-latest'
+        with:
+          dotnet-version: '10.0.x'
+      - name: .NET unit tests (Windows tray app)
+        if: matrix.os == 'windows-latest'
+        run: dotnet test windows/tray/Termtime.Tray.Tests

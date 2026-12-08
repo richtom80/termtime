@@ -4,6 +4,11 @@ __pycache__/
 *.pyc
 .DS_Store
 
+# .NET (windows/tray/*)
+[Bb]in/
+[Oo]bj/
+.vs/
+
 # built front-end assets are committed (no Node on the server)
 !web/public/build/
 docs/superpowers/
