@@ -15,7 +15,7 @@ public sealed partial class SettingsWindow : Window
 {
     public SettingsViewModel ViewModel { get; }
 
-    private static readonly SizeInt32 WindowSize = new(1040, 800);
+    private static readonly SizeInt32 WindowSize = new(1180, 820);
 
     public SettingsWindow(SettingsViewModel viewModel)
     {

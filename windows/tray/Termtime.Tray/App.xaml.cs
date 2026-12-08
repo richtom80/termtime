@@ -44,10 +44,6 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
-        UnhandledException += (_, e) =>
-        {
-            try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "termtime-debug.log"), $"[{DateTime.Now:O}] UNHANDLED: {e.Exception}\n"); } catch { }
-        };
     }
 
     private static TrayService? _tray;
@@ -86,29 +82,17 @@ public partial class App : Application
     /// (switched to the requested tab) instead of opening a second one.</summary>
     private static async Task OpenSettingsAsync(string? selectTab)
     {
-        var debugLog = Path.Combine(Path.GetTempPath(), "termtime-debug.log");
-        try
+        if (_settingsWindow is not null)
         {
-            File.AppendAllText(debugLog, $"[{DateTime.Now:O}] OpenSettingsAsync start, thread={Environment.CurrentManagedThreadId}\n");
-            if (_settingsWindow is not null)
-            {
-                if (selectTab is not null) _settingsWindow.ViewModel.SelectedIndex = SettingsViewModel.IndexForTab(selectTab);
-                _settingsWindow.Activate();
-                return;
-            }
-
-            var vm = await SettingsViewModel.CreateAsync(_cli, _prefsService, _tray!, _shellHook, _launchAtLogin, selectTab);
-            File.AppendAllText(debugLog, $"[{DateTime.Now:O}] vm created, thread={Environment.CurrentManagedThreadId}\n");
-            _settingsWindow = new SettingsWindow(vm);
-            File.AppendAllText(debugLog, $"[{DateTime.Now:O}] window created\n");
-            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+            if (selectTab is not null) _settingsWindow.ViewModel.SelectedIndex = SettingsViewModel.IndexForTab(selectTab);
             _settingsWindow.Activate();
-            File.AppendAllText(debugLog, $"[{DateTime.Now:O}] window activated\n");
+            return;
         }
-        catch (Exception ex)
-        {
-            File.AppendAllText(debugLog, $"[{DateTime.Now:O}] EXCEPTION: {ex}\n");
-        }
+
+        var vm = await SettingsViewModel.CreateAsync(_cli, _prefsService, _tray!, _shellHook, _launchAtLogin, selectTab);
+        _settingsWindow = new SettingsWindow(vm);
+        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Activate();
     }
 
     /// <summary>Quit Termtime: ports the tray context menu's/flyout's quit - hide+dispose the
