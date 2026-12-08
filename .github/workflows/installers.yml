@@ -4,6 +4,7 @@ name: installers
 on:
   push:
     tags: ['v*']   # only a new release builds installers: git tag v1.2.3 && git push origin v1.2.3
+  workflow_dispatch:   # manual run to test the msi/dmg jobs on a real runner without cutting a release
 
 permissions:
   contents: read
@@ -18,6 +19,13 @@ jobs:
     steps:
       - id: v
         run: |
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            # workflow_dispatch: not a real release, just exercising the msi/dmg jobs.
+            echo "version=0.0.0" >> "$GITHUB_OUTPUT"
+            echo "label=0.0.0-dispatch-test" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           label="${GITHUB_REF#refs/tags/v}"
           [[ "$label" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.]+)?$ ]] || { echo "Release tags look like v1.2.3 or v1.0.0-beta.1 (got $GITHUB_REF)"; exit 1; }
           echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
@@ -110,6 +118,7 @@ jobs:
 
   release:
     needs: [version, msi, dmg]
+    if: startsWith(github.ref, 'refs/tags/')   # never on a workflow_dispatch test run
     runs-on: ubuntu-latest
     permissions:
       contents: write
