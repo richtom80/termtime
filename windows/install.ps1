@@ -70,7 +70,7 @@ function Set-UserPath([string]$Dir, [bool]$Add) {
 if ($Remove) {
     foreach ($p in Get-ProfileFiles) { Remove-ProfileLine $p }
     Stop-Tray
-    if ($onWindows) { Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Termtime' -ErrorAction SilentlyContinue }
+    if ($onWindows -and -not $SkipTray) { Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Termtime' -ErrorAction SilentlyContinue }
     if (-not $InPlace) {
         Set-UserPath (Join-Path $Prefix 'bin') $false
     }
